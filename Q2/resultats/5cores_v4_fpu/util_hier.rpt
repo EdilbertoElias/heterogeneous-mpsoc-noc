@@ -1,0 +1,45 @@
+Copyright 1986-2022 Xilinx, Inc. All Rights Reserved. Copyright 2022-2026 Advanced Micro Devices, Inc. All Rights Reserved.
+-------------------------------------------------------------------------------------------------------------------------------------------------------------
+| Tool Version : Vivado v.2026.1 (win64) Build 6511674 Tue Jun 16 11:02:23 MDT 2026
+| Date         : Mon Dec 14 20:40:29 2026
+| Host         : PC_EDILBERTO running 64-bit major release  (build 9200)
+| Command      : report_utilization -hierarchical -hierarchical_depth 2 -file D:/Universidade/ENSTA/Robotique/MPSOC/Q2/resultats/5cores_v4_fpu/util_hier.rpt
+| Design       : design_1_wrapper
+| Device       : xc7z020clg400-1
+| Speed File   : -1
+| Design State : Routed
+-------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+Utilization Design Information
+
+Table of Contents
+-----------------
+1. Utilization by Hierarchy
+
+1. Utilization by Hierarchy
+---------------------------
+
++---------------------------+----------------------------------+------------+------------+---------+------+------+--------+--------+------------+
+|          Instance         |              Module              | Total LUTs | Logic LUTs | LUTRAMs | SRLs |  FFs | RAMB36 | RAMB18 | DSP Blocks |
++---------------------------+----------------------------------+------------+------------+---------+------+------+--------+--------+------------+
+| design_1_wrapper          |                            (top) |       9973 |       9357 |     256 |  360 | 9530 |     42 |      0 |          8 |
+|   design_1_i              |                         design_1 |       9973 |       9357 |     256 |  360 | 9530 |     42 |      0 |          8 |
+|     axi_bram_ctrl_0       |       design_1_axi_bram_ctrl_0_0 |        234 |        226 |       0 |    8 |  248 |      0 |      0 |          0 |
+|     axi_bram_ctrl_1       |       design_1_axi_bram_ctrl_1_0 |        234 |        226 |       0 |    8 |  248 |      0 |      0 |          0 |
+|     axi_bram_ctrl_2       |       design_1_axi_bram_ctrl_2_0 |        234 |        226 |       0 |    8 |  248 |      0 |      0 |          0 |
+|     axi_bram_ctrl_3       |       design_1_axi_bram_ctrl_0_1 |        235 |        227 |       0 |    8 |  248 |      0 |      0 |          0 |
+|     axi_bram_ctrl_4       |       design_1_axi_bram_ctrl_0_2 |        235 |        227 |       0 |    8 |  248 |      0 |      0 |          0 |
+|     axi_clock_converter_0 | design_1_axi_clock_converter_0_0 |         45 |         45 |       0 |    0 |  349 |      0 |      0 |          0 |
+|     axi_clock_converter_1 | design_1_axi_clock_converter_1_0 |         45 |         45 |       0 |    0 |  349 |      0 |      0 |          0 |
+|     axi_clock_converter_2 | design_1_axi_clock_converter_0_1 |         45 |         45 |       0 |    0 |  349 |      0 |      0 |          0 |
+|     axi_clock_converter_3 | design_1_axi_clock_converter_1_1 |         45 |         45 |       0 |    0 |  349 |      0 |      0 |          0 |
+|     axi_crossbar_0        |        design_1_axi_crossbar_0_0 |       1841 |       1808 |       0 |   33 | 1086 |      0 |      0 |          0 |
+|     mdm_0                 |                 design_1_mdm_0_0 |        103 |         96 |       0 |    7 |  114 |      0 |      0 |          0 |
+|     microblaze_0          |          design_1_microblaze_0_0 |       1635 |       1505 |      64 |   66 | 1375 |      0 |      0 |          2 |
+|     microblaze_1          |          design_1_microblaze_1_1 |       1637 |       1507 |      64 |   66 | 1375 |      0 |      0 |          2 |
+|     microblaze_2          |          design_1_microblaze_0_1 |       1635 |       1505 |      64 |   66 | 1375 |      0 |      0 |          2 |
+|     microblaze_3          |          design_1_microblaze_1_2 |       1637 |       1507 |      64 |   66 | 1375 |      0 |      0 |          2 |
++---------------------------+----------------------------------+------------+------------+---------+------+------+--------+--------+------------+
+* Note: The sum of lower-level cells may be larger than their parent cells total, due to cross-hierarchy LUT combining
+
+

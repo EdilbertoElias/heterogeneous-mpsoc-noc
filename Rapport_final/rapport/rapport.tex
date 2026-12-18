@@ -1,0 +1,916 @@
+% ======================================================================
+% ECE_5RO07_TA - Projet MPSoC (2026) : systeme multicoeur heterogene a base de NoC
+% Rapport de groupe - modele IEEE (IEEEtran, conference)
+% Compiler : pdflatex rapport.tex  (x2)  - ou Overleaf (dossier Rapport/ entier)
+% Les passages marques \afaire{...} sont a completer avec les resultats a venir.
+% ======================================================================
+\documentclass[conference,a4paper]{IEEEtran}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{icomma}          % virgule decimale en mode mathematique
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage{cite}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning}
+
+\graphicspath{{figures/}}
+\newcommand{\afaire}[1]{\textcolor{red}{\textbf{[À faire : #1]}}}
+
+\begin{document}
+
+\title{Système multicœur hétérogène à base de réseau sur puce\\
+pour applications robotiques UAV/UGV sur FPGA Zynq\\
+{\large ECE\_5RO07\_TA -- Multiprocesseurs sur puce (MPSoC)}}
+
+\author{
+    \IEEEauthorblockN{Edilberto ELIAS XAVIER JUNIOR}
+    \IEEEauthorblockA{ENSTA Paris\\
+        Institut Polytechnique de Paris\\
+        edilberto.elias@ensta.fr}
+    \and
+    \IEEEauthorblockN{João victor FERRO AMOROSINI}
+    \IEEEauthorblockA{ENSTA Paris\\
+        Institut Polytechnique de Paris\\
+        joao-victor.ferro@ensta-paris.fr}
+    \and
+    \IEEEauthorblockN{Luiza GONCALVES SOARES}
+    \IEEEauthorblockA{ENSTA Paris\\
+        Institut Polytechnique de Paris\\
+        luiza.goncalves@ensta.fr}
+}
+\maketitle
+
+% ----------------------------------------------------------------------
+\begin{abstract}
+Ce projet conçoit un système embarqué multicœur hétérogène pour des
+robots aériens (UAV) et terrestres (UGV). Les processeurs communiquent par un
+réseau sur puce (NoC) dans le FPGA d'un Zynq XC7Z020. L'objectif est une
+performance maximale avec un minimum de ressources et d'énergie. La première
+étape étudie un NoC~3x3 : un crossbar AXI relie trois maîtres générateurs de
+trafic à trois mémoires BRAM. Le projet d'exemple a été migré de
+Vivado~2018.3 vers Vivado~2026.1 et validé en simulation, sans aucune erreur.
+À 100\,MHz, chaque rafale a un coût fixe d'environ 10 cycles. Trois maîtres
+qui visent trois mémoires différentes atteignent 751\,Mo/s au total, mais
+trois maîtres sur une même mémoire sont limités à 347\,Mo/s. Le crossbar
+occupe 56\,\% des LUT du design. Le mode SASD divise ces LUT par 3, mais il
+limite le débit total à 299\,Mo/s. Nous avons donc gardé le mode SAMD
+mono-thread, aussi rapide que l'origine avec moins de ressources. Le NoC a
+aussi été validé sur une carte Zybo Z7-20.
+La deuxième étape connecte au NoC l'ARM Cortex-A9 du Zynq et deux
+MicroBlaze. Le système occupe 4\,060 LUT. Le chemin critique va de l'ARM à
+l'arbitre du crossbar et limite la logique programmable à 112\,MHz. Avec
+trois domaines d'horloge, les MicroBlaze passent à 125\,MHz et le NoC à
+111,1\,MHz. Parmi les options du MicroBlaze, la FPU est la plus chère
+(+58\,\% de LUT par cœur). La troisième étape exécute en fork-join la
+transformation d'un nuage lidar de 1\,200 points vers le repère du robot,
+sur sept versions du matériel. Le résultat est exact dans toutes les
+versions (écart nul au micromètre près), mais aucun fork-join ne bat l'ARM seul (316\,µs) : envoyer et
+relire un point par le NoC coûte 1,6\,µs à l'ARM, six fois plus que le
+calculer. Un modèle du temps explique ce résultat et prévoit les mesures à
+moins de 1\,\% près quand le calcul par point augmente. Avec 256 piétons
+à associer aux points, le fork-join atteint un speedup de 1,25 avec trois
+cœurs et 1,48 avec cinq cœurs. Un MicroBlaze V (RISC-V) avec FPU a le même
+nombre de cycles par point que le MicroBlaze avec FPU, pour plus de deux fois
+plus de LUT. Un accélérateur HLS donne un speedup de 2,87 sur la transformation
+simple. Le front de Pareto $\langle P, R, E\rangle$ est obtenu
+par une chaîne de scripts, de Vivado à la carte.
+\end{abstract}
+
+\begin{IEEEkeywords}
+MPSoC, réseau sur puce, AXI4, crossbar, FPGA Zynq, MicroBlaze, UAV, UGV
+\end{IEEEkeywords}
+
+% ======================================================================
+\section{Introduction}
+
+Un robot autonome, qu'il soit aérien (UAV, \emph{Unmanned Aerial Vehicle}) ou
+terrestre (UGV, \emph{Unmanned Ground Vehicle}), doit traiter en temps réel ses
+capteurs, sa localisation et ses décisions avec une énergie, une masse et un
+volume limités. Un système multiprocesseur sur puce (MPSoC) hétérogène répond à
+ce besoin en associant des cœurs de natures différentes, chacun adapté à une
+partie du traitement. Le projet vise un tel système sur le Zynq XC7Z020, avec
+la contrainte $\langle \max(P), \min(R), \min(E)\rangle$ : performance maximale,
+ressources FPGA minimales et énergie minimale.
+
+Lorsque le nombre de cœurs augmente, l'interconnexion devient l'élément critique :
+un bus partagé n'autorise qu'un échange à la fois. Les réseaux sur puce
+(NoC)~\cite{benini2002} remplacent le bus par des routeurs et des liens, comme un
+réseau à petite échelle. Le projet se déroule en trois étapes : (Q1) caractériser un
+NoC~3x3 construit avec les briques AXI de Vivado ; (Q2) y connecter un
+multicœur à trois cœurs, un ARM Cortex-A9 et deux MicroBlaze ; (Q3) y exécuter
+des fonctions robotiques selon un modèle \emph{fork-join}.
+
+La section~\ref{sec:contexte} présente les briques d'interconnexion utilisées,
+la section~\ref{sec:q1} le NoC~3x3 (Q1.1 à Q1.5), les
+sections~\ref{sec:q2} et~\ref{sec:q3} le multicœur et sa programmation.
+
+% ======================================================================
+\section{Réseaux sur puce et briques AXI}
+\label{sec:contexte}
+
+\subsection{Bus, crossbar et réseau sur puce}
+
+Trois familles d'interconnexion se distinguent. Le \emph{bus partagé} relie tous
+les composants par un même support : simple et peu coûteux, il sérialise les
+échanges. Le \emph{crossbar} relie chaque maître à chaque esclave ; des
+transactions vers des esclaves différents progressent en parallèle, mais le
+coût croît avec le produit du nombre de maîtres et d'esclaves. Le \emph{NoC}
+découpe la communication en routeurs et en liens point à point ; il passe à
+l'échelle au prix d'une latence de traversée. Les métriques retenues pour les
+comparer sont la latence, la bande passante, les ressources (LUT, FF, BRAM),
+la fréquence maximale et la puissance.
+
+\subsection{Protocole AXI4}
+
+Les IP de Vivado communiquent selon le protocole AMBA AXI4~\cite{axi}. Une
+interface comporte cinq canaux indépendants : adresse d'écriture (AW), données
+d'écriture (W), réponse d'écriture (B), adresse de lecture (AR) et données lues
+(R). Chaque transfert a lieu quand les signaux \texttt{VALID} (émetteur) et
+\texttt{READY} (récepteur) sont actifs au même cycle. Une transaction peut porter
+une rafale (\emph{burst}) de 1 à 256 mots, le dernier étant marqué par
+\texttt{LAST} ; l'adresse et la réponse ne sont alors échangées qu'une fois par
+rafale.
+
+\subsection{Briques de Vivado}
+
+\begin{itemize}
+\item \textbf{AXI Crossbar}~\cite{pg059} : décode l'adresse de chaque
+transaction et l'achemine vers l'esclave visé. En mode SAMD
+(\emph{Shared-Address, Multiple-Data}), les chemins de données sont séparés et
+des transferts simultanés vers des esclaves différents sont possibles ; en mode
+SASD (\emph{Shared-Address, Shared-Data}), un seul chemin est partagé, ce qui
+réduit les ressources.
+\item \textbf{AXI SmartConnect}~\cite{pg247} : successeur de l'AXI
+Interconnect, il adapte automatiquement largeurs de données et domaines
+d'horloge.
+\item \textbf{AXI4-Stream Switch}~\cite{pg085} : aiguille des flux AXI4-Stream
+selon le champ \texttt{TDEST}, brique de base d'un NoC maillé.
+\item \textbf{AXI Traffic Generator}~\cite{pg125} : produit du trafic AXI
+paramétrable pour caractériser une interconnexion.
+\end{itemize}
+
+\subsection{Processeurs}
+
+Le multicœur visé associe l'ARM Cortex-A9 du Zynq et des cœurs logiciels
+MicroBlaze~\cite{ug984}, configurables (unités de multiplication et de division,
+FPU, caches, MMU). Le cœur RISC-V CVA6~\cite{cva6} est une alternative
+possible. C'est un cœur 64 bits prévu pour Linux, qui n'est pas dans le
+catalogue de Vivado. Pour l'extension RISC-V (Q3), nous avons donc choisi
+le MicroBlaze V~\cite{ug1629}, un cœur RV32 d'AMD qui se place comme le
+MicroBlaze dans le \emph{block design}.
+
+% ======================================================================
+\section{Q1 -- Réseau sur puce 3x3}
+\label{sec:q1}
+
+\subsection{Description de l'exemple}
+
+Le NoC d'exemple (fig.~\ref{fig:noc}) relie trois maîtres AXI4 à trois
+mémoires de 8\,Ko (contrôleur \emph{AXI BRAM Controller}~\cite{pg078} et
+\emph{Block Memory Generator}~\cite{pg058}) par un AXI Crossbar à trois entrées
+et trois sorties. Chaque maître (\texttt{myipAxi4}, IP produite par l'assistant
+de création de périphérique AXI de Vivado) fonctionne en générateur de trafic :
+sur une impulsion \texttt{init\_axi\_txn}, il écrit 4\,Ko de données croissantes
+à son adresse cible par rafales, les relit, puis les compare. Il lève alors
+\texttt{txn\_done}, et \texttt{error} si une donnée relue diffère.
+L'éditeur d'adresses (fig.~\ref{fig:adresses}) attribue à chaque BRAM une
+plage de 8\,Ko (0xC000\_0000, 0xC200\_0000 et 0xC400\_0000) et chaque maître
+voit les trois plages : la connectivité du crossbar est complète, et c'est
+l'adresse cible de chaque maître qui choisit la mémoire. Le
+tableau~\ref{tab:adresses} donne ces cibles : les maîtres~1 et~2 visent
+respectivement les BRAM~2 et~1.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.9\textwidth]{fig_q11_block_design.png}
+\caption{NoC 3x3 de l'exemple (Block Design Vivado) : trois maîtres \texttt{myipAxi4}, un AXI Crossbar et trois contrôleurs BRAM avec leurs mémoires de 8\,Ko.}
+\label{fig:noc}
+\end{figure*}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig_q11_address_editor.png}
+\caption{Éditeur d'adresses : chaque maître voit les trois BRAM de 8\,Ko.}
+\label{fig:adresses}
+\end{figure}
+
+\begin{table}[!t]
+\caption{Carte des adresses et paramètres des maîtres}
+\label{tab:adresses}
+\centering
+\begin{tabular}{llll}
+\toprule
+Maître & Adresse cible & Mémoire & Rafale \\
+\midrule
+\texttt{myipAxi4\_0} & 0xC000\_0000 & BRAM 0 & 16 mots \\
+\texttt{myipAxi4\_1} & 0xC400\_0000 & BRAM 2 & 32 mots \\
+\texttt{myipAxi4\_2} & 0xC200\_0000 & BRAM 1 & 16 mots \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Environnement}
+
+Le tableau~\ref{tab:config} résume l'environnement. Le projet d'exemple
+cible la ZedBoard (Zynq XC7Z020, boîtier \texttt{clg484}) ; la validation sur
+carte (Q1.5) est faite sur une Zybo Z7-20, qui porte le même circuit dans un
+autre boîtier (\texttt{clg400}).
+
+\begin{table}[!t]
+\caption{Environnement de conception}
+\label{tab:config}
+\centering
+\begin{tabular}{ll}
+\toprule
+Outil & Vivado 2026.1 (exemple de 2018.3) \\
+Circuit & Zynq-7000 XC7Z020 \\
+Simulation, Q1.1--Q1.4 & \texttt{xc7z020clg484-1} (ZedBoard) \\
+Carte, Q1.5 & Zybo Z7-20, \texttt{xc7z020clg400-1} \\
+Simulateur & Vivado Simulator (XSim) \\
+Poste & Intel Core 7 240H, 32\,Go, Windows 11 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Q1.1 -- Migration et validation par simulation}
+
+\paragraph{Migration}
+À l'ouverture sous Vivado~2026.1, le projet a été converti vers la nouvelle
+arborescence, qui sépare les sources (\texttt{.srcs}) des fichiers générés
+(\texttt{.gen}), et les IP verrouillées (crossbar, contrôleurs BRAM, mémoires)
+ont été mises à jour. Les avertissements produits ont été analysés et sont sans
+conséquence : le paramètre de correction d'erreurs des contrôleurs BRAM, déjà
+désactivé, est ignoré ; le bus d'adresse des BRAM n'utilise que 13 bits, ce qui
+suffit pour 8\,Ko ; enfin, les identifiants de transaction passent de 1 bit
+côté maître à 3 bits côté crossbar, car le crossbar ajoute l'identité du maître
+d'origine afin de renvoyer chaque réponse au bon maître. Les fichiers de
+description de la ZedBoard sont absents de Vivado~2026.1 ; ils ne sont pas
+nécessaires pour la simulation, mais devront être installés pour l'intégration
+du processeur Zynq (Q1.3).
+
+\paragraph{Banc de test}
+Le banc de test d'origine applique une horloge de 50\,MHz, relâche le reset
+(actif à l'état bas) à 300\,ns, puis déclenche les maîtres 0, 1 et 2 à environ
+2, 4 et 6\,µs. La simulation comportementale dure 100\,µs. On observe les
+interfaces des trois BRAM, les canaux AXI du crossbar et, ajoutés pour la
+validation, les signaux \texttt{txn\_done} et \texttt{error} des trois maîtres.
+L'antivirus du poste bloquait l'exécution du simulateur, qui compile puis lance
+un exécutable dans le dossier du projet ; une exclusion de ce dossier a été
+nécessaire.
+
+\paragraph{Résultats}
+La figure~\ref{fig:burst} montre la première rafale du maître~0. L'impulsion
+\texttt{init} intervient à environ 2,01\,µs et le premier mot est écrit en
+BRAM~0 à environ 2,17\,µs, soit une latence de l'ordre de 8 cycles pour
+traverser le maître, le crossbar et le contrôleur BRAM. Pendant la rafale,
+\texttt{wea} vaut \texttt{f} (les quatre octets du mot sont écrits),
+\texttt{addra} progresse de 4 en 4 et \texttt{dina} prend les valeurs 1, 2,
+3, etc. : la rafale de 16 mots occupe 16 cycles consécutifs.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.85\textwidth]{fig_q11_premier_burst.png}
+\caption{Q1.1 : début de simulation et première rafale d'écriture du maître~0 en BRAM~0 (horloge 50\,MHz).}
+\label{fig:burst}
+\end{figure*}
+
+La figure~\ref{fig:validation} et le tableau~\ref{tab:q11} donnent le
+déroulement complet. Les trois signaux \texttt{txn\_done} passent à 1 et les
+trois signaux \texttt{error} restent à 0 : chaque maître a relu exactement ce
+qu'il avait écrit. En fin de transaction, la BRAM~0 a reçu son dernier mot à
+l'adresse 0xFFC avec la valeur 0x400, soit 1024 mots de 32 bits (4\,Ko). Sur
+la BRAM~0, la phase d'écriture se termine vers 33\,µs et la phase de relecture
+vers 66\,µs. \textbf{Le NoC~3x3 est validé en simulation.}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.85\textwidth]{fig_q11_validation.png}
+\caption{Q1.1 : simulation complète (100\,µs). Groupe « Validation » : \texttt{txn\_done} et \texttt{error} des maîtres M0, M1 et M2 ; en dessous, impulsions \texttt{init} et interface de la BRAM~0.}
+\label{fig:validation}
+\end{figure*}
+
+\begin{table}[!t]
+\caption{Q1.1 : durée des transactions (lecture au chronogramme, 50\,MHz)}
+\label{tab:q11}
+\centering
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrr}
+\toprule
+Maître (rafale) & Début & Fin & Durée & Débit \\
+ & (µs) & (µs) & (µs) & (Mo/s) \\
+\midrule
+M0 (16) & 2,0 & 66,7 & $\approx$\,65 & $\approx$\,125 \\
+M1 (32) & 4,0 & 57,5 & $\approx$\,53 & $\approx$\,155 \\
+M2 (16) & 6,0 & 70,4 & $\approx$\,64 & $\approx$\,127 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Premiers enseignements}
+Chaque maître transfère 8\,Ko (4\,Ko écrits et 4\,Ko relus). Avec des mots de
+32 bits à 50\,MHz, le débit théorique d'un canal est de 200\,Mo/s par sens ;
+lectures et écritures étant ici successives, un maître atteint au plus
+200\,Mo/s. Les maîtres à rafales de 16 obtiennent environ 125\,Mo/s, celui à
+rafales de 32 environ 155\,Mo/s : l'adresse et la réponse d'écriture n'étant
+échangées qu'une fois par rafale, leur coût relatif diminue quand la rafale
+s'allonge, ce qui explique que le maître~1 termine avant le maître~0 bien qu'il
+démarre après lui. Enfin, les trois maîtres déplacent ensemble 24\,Ko en
+68\,µs environ, soit 360\,Mo/s, plus que le débit d'un canal unique : les
+transactions vers des BRAM différentes progressent en parallèle, ce qui est la
+propriété attendue du crossbar en mode SAMD. Ces valeurs, lues sur les
+chronogrammes, sont confirmées par la mesure automatique de la Q1.2.
+
+\subsection{Q1.2 -- Latence et bande passante}
+
+\paragraph{Méthode}
+Un banc de test automatique (\texttt{tb\_q12.vhd}) remplace le banc d'origine :
+il fonctionne à 100\,MHz (horloge de la ZedBoard ; la Zybo de la Q1.5 tourne à 125\,MHz, avec le même nombre de cycles), déclenche les maîtres soit
+de façon décalée comme l'exemple, soit au même cycle, et enregistre pour chaque
+maître l'instant de l'impulsion \texttt{init} et celui de la montée de
+\texttt{txn\_done}. Un script Tcl modifie les adresses cibles, lance les
+simulations et écrit les résultats dans un fichier CSV. Pour chaque maître, le
+débit vaut $8192\,\text{octets} / t_{\text{transaction}}$ ; le débit agrégé
+vaut $3 \times 8192 / (t_{\text{fin,max}} - t_{\text{début,min}})$. Le
+tableau~\ref{tab:scenarios} décrit les quatre scénarios.
+
+\begin{table}[!t]
+\caption{Q1.2 : scénarios de simulation}
+\label{tab:scenarios}
+\centering
+\begin{tabular}{lll}
+\toprule
+Scénario & Cibles M0 / M1 / M2 & Objet \\
+\midrule
+A, décalé & BRAM 0 / 2 / 1 & référence \\
+B, simultané & BRAM 0 / 2 / 1 & parallélisme \\
+C, contention à 2 & BRAM 0 / 2 / 0 & arbitrage à 2 \\
+D, contention à 3 & BRAM 0 / 0 / 0 & arbitrage à 3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Résultats}
+Les quatre scénarios se terminent sans erreur ; le tableau~\ref{tab:q12} et la
+figure~\ref{fig:q12} donnent les durées et les débits. Le débit théorique d'un
+port est de 400\,Mo/s (32 bits à 100\,MHz). À 100\,MHz, les durées du
+scénario~A valent exactement la moitié de celles mesurées à 50\,MHz en Q1.1 :
+le temps de transaction ne dépend que du nombre de cycles.
+
+\begin{table*}[!t]
+\caption{Q1.2 : durée des transactions et débits à 100\,MHz (8\,Ko par maître)}
+\label{tab:q12}
+\centering
+\begin{tabular}{lrrrrrrr}
+\toprule
+ & \multicolumn{2}{c}{M0 (rafales de 16)} & \multicolumn{2}{c}{M1 (rafales de 32)} & \multicolumn{2}{c}{M2 (rafales de 16)} & Débit agrégé \\
+Scénario & (µs) & (Mo/s) & (µs) & (Mo/s) & (µs) & (Mo/s) & (Mo/s) \\
+\midrule
+A, décalé (BRAM 0 / 2 / 1)      & 32,31 & 253,5 & 26,77 & 306,0 & 32,21 & 254,3 & 678,0 \\
+B, simultané (BRAM 0 / 2 / 1)   & 32,68 & 250,7 & 27,34 & 299,6 & 32,72 & 250,4 & 751,1 \\
+C, contention à 2 (BRAM 0 / 2 / 0) & 48,55 & 168,7 & 32,75 & 250,1 & 48,75 & 168,0 & 504,1 \\
+D, contention à 3 (BRAM 0 / 0 / 0) & 70,64 & 116,0 & 39,47 & 207,6 & 70,84 & 115,6 & 346,9 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.9\textwidth]{fig_q12_debits.png}
+\caption{Q1.2 : débit de chaque maître et débit agrégé selon le scénario (100\,MHz).}
+\label{fig:q12}
+\end{figure*}
+
+\paragraph{Coût fixe par rafale}
+Dans le scénario~A, une rafale de 16 mots dure en moyenne 252\,ns, soit
+25,2 cycles pour 16 cycles de données, et une rafale de 32 mots dure 418\,ns,
+soit 41,8 cycles pour 32 cycles de données. Chaque rafale porte donc un surcoût
+d'environ 9 à 10 cycles (adresse, réponse d'écriture, retournement entre
+rafales), qui constitue la latence de la transaction. L'efficacité suit
+$\eta \approx L/(L+9{,}5)$, où $L$ est la longueur de rafale : 63\,\% pour
+$L=16$ et 77\,\% pour $L=32$, ce que confirment les mesures. Le modèle prédit
+87\,\% pour $L=64$ et 96\,\% pour $L=256$.
+
+\paragraph{Parallélisme}
+Dans le scénario~B, les trois maîtres visent trois BRAM différentes au même
+instant et le débit agrégé atteint 751\,Mo/s, presque trois fois le débit d'un
+maître seul : les chemins de données du crossbar fonctionnent en parallèle. Les
+durées augmentent toutefois de 1 à 2\,\% par rapport au scénario~A. En mode
+SAMD (\emph{Shared-Address, Multiple-Data}), les données circulent sur des
+chemins séparés mais les canaux d'adresse passent par un arbitre commun : quand
+les trois maîtres émettent leur adresse au même cycle, deux d'entre eux
+attendent quelques cycles.
+
+\paragraph{Contention}
+Dans le scénario~C, les maîtres~0 et~2 partagent la BRAM~0 et leur durée
+augmente de 49\,\%, et non de 100\,\% : un maître seul n'occupe que 63\,\% du
+port de la mémoire, et l'arbitre intercale les rafales de l'autre maître dans
+ces intervalles. La BRAM~0 transfère alors 16\,Ko en 48,75\,µs, soit
+336\,Mo/s, 84\,\% de sa capacité. Le maître~1, seul sur la BRAM~2, ralentit
+lui aussi de 20\,\% (512\,ns par rafale contre 418\,ns). Le chronogramme des
+canaux d'adresse du crossbar (fig.~\ref{fig:hol}) en donne la cause. Dans le
+scénario~C, une demande d'adresse du maître~1 émise à 1\,975\,ns n'est acceptée
+qu'à 2\,135\,ns, soit 16 cycles d'attente (24 pour la première demande),
+alors que la BRAM~2 est libre : pendant tout ce temps, le crossbar présente à
+la BRAM~0 l'adresse d'un autre maître qu'elle n'a pas encore acceptée, et le
+maître~1 n'est servi qu'au cycle qui suit cette acceptation. Dans le
+scénario~B, la même demande attend 2 cycles. Il s'agit d'un blocage en tête de
+file (\emph{head-of-line blocking}) : en mode SAMD, l'arbitre d'adresse est
+commun à tous les esclaves, si bien qu'une mémoire saturée retarde aussi les
+maîtres qui visent une autre mémoire. Dans le
+scénario~D, les trois maîtres partagent la BRAM~0 : 24\,Ko y transitent en
+70,8\,µs, soit 347\,Mo/s, 87\,\% des 400\,Mo/s théoriques. Le port mémoire est
+saturé et devient le goulot d'étranglement. Le maître~1 y obtient 208\,Mo/s
+contre 116\,Mo/s pour les maîtres~0 et~2 : l'arbitrage tourne entre maîtres à
+chaque transaction, donc un maître à rafales deux fois plus longues reçoit
+environ deux fois plus d'octets à chaque tour. L'équité est assurée par
+transaction, pas en débit.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.95\textwidth]{fig_q12_hol.png}
+\caption{Q1.2 : canaux d'adresse d'écriture du crossbar. Côté maîtres
+(\texttt{s\_axi\_aw*}) : S00 = M0, S01 = M2, S02 = M1 ; côté mémoires
+(\texttt{m\_axi\_aw*}) : [0] = BRAM~0, [1] = BRAM~1, [2] = BRAM~2. (a) Scénario~C :
+le maître~1 attend 16 cycles pendant que le crossbar présente une adresse à la
+BRAM~0 occupée ; (b) scénario~B : 2 cycles.}
+\label{fig:hol}
+\end{figure*}
+
+\paragraph{Enseignements}
+Pour ce NoC, le premier levier de performance est la répartition des données
+entre mémoires : tant que les maîtres visent des esclaves différents, le
+crossbar fournit un débit proche de la somme des débits individuels, alors que
+deux maîtres sur une même mémoire se partagent un port de 400\,Mo/s et, par
+l'arbitre d'adresse commun du mode SAMD, ralentissent aussi les autres maîtres.
+Le second levier est la longueur des rafales, qui amortit le coût fixe de
+chaque transaction et pèse sur l'arbitrage. L'interconnexion SmartConnect,
+étudiée en Q1.3, sera comparée sur ce point.
+
+\subsection{Q1.3 -- Implémentation sur Zynq et exploration des options}
+
+\paragraph{Méthode}
+Un script Tcl applique successivement plusieurs configurations du crossbar,
+lance synthèse et implémentation, puis relève les ressources, le
+\emph{Worst Negative Slack} (WNS), la fréquence maximale
+$F_{\max} = 1/(T - \text{WNS})$ et la puissance estimée. Les variantes sont :
+SAMD (origine), SASD, SAMD avec maîtres à un seul thread, et SASD avec registre
+sur le canal R. La contrainte d'horloge de l'exemple est de 7\,ns
+($\approx$\,143\,MHz). Le SmartConnect et le NoC~8x8 de l'exemple n'ont
+pas été implémentés ; la version avec le processeur Zynq est étudiée en Q2.
+
+\paragraph{Résultats}
+Les quatre implémentations respectent la contrainte de 7\,ns, sans erreur de
+DRC ; le tableau~\ref{tab:q13} et la figure~\ref{fig:q13} les comparent. Les
+6 BRAM des mémoires sont identiques dans toutes les variantes. La variante SASD
+avec registre sur le canal~R donne une implémentation strictement identique à
+la variante SASD (mêmes LUT, FF et WNS). Une seconde tentative, appliquant le
+mode SASD avant le registre et relisant la valeur du paramètre (égale à 1),
+aboutit au même résultat : l'IP accepte l'option, mais elle ne modifie pas le
+circuit dans cette configuration. Elle n'est pas retenue.
+
+\begin{table*}[!t]
+\caption{Q1.3 : résultats d'implémentation des variantes du crossbar (XC7Z020, contrainte de 7\,ns)}
+\label{tab:q13}
+\centering
+\begin{tabular}{lrrrrrrrr}
+\toprule
+ & \multicolumn{2}{c}{Design complet} & \multicolumn{2}{c}{Crossbar seul} & WNS & $F_{\max}$ & \multicolumn{2}{c}{Puissance (W)} \\
+Variante & LUT & FF & LUT & FF & (ns) & (MHz) & totale & dynamique \\
+\midrule
+SAMD (origine)       & 1594 & 1543 & 892 & 519 & 0,175 & 146,5 & 0,136 & 0,029 \\
+SAMD mono-thread     & 1415 & 1477 & 724 & 456 & 0,407 & 151,7 & 0,134 & 0,028 \\
+SASD                 &  925 & 1133 & 287 & 148 & 0,702 & 158,8 & 0,131 & 0,024 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.85\textwidth]{fig_q13_variantes.png}
+\caption{Q1.3 : ressources du crossbar et fréquence maximale selon la variante.}
+\label{fig:q13}
+\end{figure*}
+
+\paragraph{Ressources}
+Dans la configuration d'origine, le crossbar occupe à lui seul 56\,\% des LUT
+du design (892 sur 1594). Le mode SASD, qui remplace les chemins de données
+parallèles par un chemin unique partagé, divise ses LUT par 3,1 et ses FF par
+3,5, soit 42\,\% de LUT en moins pour le design complet. Le mode mono-thread,
+qui limite chaque maître à une transaction en cours, retire 19\,\% des LUT et
+12\,\% des FF du crossbar en supprimant les tables de suivi des transactions
+multiples.
+
+\paragraph{Fréquence}
+Moins de logique, c'est aussi un chemin critique plus court : le WNS passe de
+0,175\,ns (SAMD) à 0,407\,ns (mono-thread) et 0,702\,ns (SASD), soit une
+fréquence maximale de 146,5, 151,7 et 158,8\,MHz (+8\,\% pour SASD).
+
+\paragraph{Puissance}
+La puissance dynamique baisse de 17\,\% en SASD (0,029 à 0,024\,W), mais la
+puissance totale est dominée par la consommation statique du circuit
+($\approx$\,0,107\,W, environ 80\,\% du total) et ne varie que de 4\,\%. Sur ce
+circuit, l'énergie d'un transfert dépend donc surtout de sa durée : à
+puissance quasi constante, un NoC qui termine plus vite consomme moins
+d'énergie.
+
+\paragraph{Performance des variantes}
+Chaque variante a été simulée dans les scénarios B, C et D de la Q1.2
+(tableau~\ref{tab:q13perf}, figure~\ref{fig:q13perf}). Le mode mono-thread
+donne les mêmes durées que le mode d'origine, à 0,1\,\% près : les maîtres de
+l'exemple n'émettent qu'une transaction à la fois (ils attendent la réponse
+d'écriture avant la rafale suivante, ce qui explique aussi le coût fixe par
+rafale de la Q1.2), et la capacité multi-transactions du crossbar ne leur sert
+donc pas. En mode SASD, les durées sont identiques dans les trois scénarios,
+quelle que soit la mémoire visée : le chemin de données unique sérialise tous
+les transferts, et le débit agrégé plafonne à 299\,Mo/s, soit 75\,\% d'un
+port. C'est 60\,\% de moins que le mode SAMD quand les maîtres visent des
+mémoires différentes (scénario~B), et encore 14\,\% de moins quand ils visent
+tous la même mémoire (scénario~D). Le gain de fréquence ne compense pas cette
+perte : chaque variante cadencée à sa fréquence maximale, le scénario~B
+donnerait environ 1\,100\,Mo/s en SAMD et 1\,140\,Mo/s en mono-thread, contre
+474\,Mo/s en SASD.
+
+\begin{table}[!t]
+\caption{Q1.3 : durée des transactions par variante (100\,MHz, µs)}
+\label{tab:q13perf}
+\centering
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llrrrr}
+\toprule
+Variante & Scén. & M0 & M1 & M2 & Mo/s \\
+\midrule
+SAMD (origine) & B & 32,68 & 27,34 & 32,72 & 751 \\
+               & C & 48,55 & 32,75 & 48,75 & 504 \\
+               & D & 70,64 & 39,47 & 70,84 & 347 \\
+\midrule
+SAMD mono-thread & B & 32,67 & 27,33 & 32,71 & 751 \\
+                 & C & 48,53 & 32,73 & 48,73 & 504 \\
+                 & D & 70,61 & 39,46 & 70,81 & 347 \\
+\midrule
+SASD & B, C, D & 82,06 & 51,58 & 82,30 & 299 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig_q13_debits.png}
+\caption{Q1.3 : débit agrégé des trois maîtres selon la variante du crossbar et le scénario.}
+\label{fig:q13perf}
+\end{figure}
+
+\paragraph{Énergie}
+En multipliant la puissance estimée par la durée simulée, l'énergie d'un
+scénario~B vaut environ 4,4\,µJ en SAMD et en mono-thread, contre 10,8\,µJ en
+SASD ; dans le scénario~D, 9,5 à 9,6\,µJ contre 10,8\,µJ. Ces valeurs sont
+indicatives (puissance estimée par Vivado sans vecteurs de simulation, à la
+fréquence de la contrainte), mais l'ordre de grandeur est net : la puissance
+statique dominant, le crossbar le moins gourmand consomme plus d'énergie parce
+qu'il met plus de temps à transférer les mêmes données.
+
+\paragraph{Compromis}
+Selon $\langle \max(P), \min(R), \min(E)\rangle$, le mode SAMD mono-thread
+domine la configuration d'origine : même performance, 19\,\% de LUT en moins
+dans le crossbar, fréquence maximale plus élevée et énergie légèrement plus
+faible. Le mode SASD minimise les ressources, mais divise la performance par
+2,5 et augmente l'énergie dès que plusieurs maîtres travaillent en parallèle ;
+il ne se justifie que si la surface est la contrainte principale et le trafic
+faible. Pour le multicœur de la Q2, dont les cœurs accéderont en parallèle à
+des mémoires distinctes, nous retenons le mode SAMD mono-thread.
+
+\subsection{Q1.4 -- Placement, routage et améliorations}
+
+\paragraph{Chemin critique}
+Dans la configuration d'origine, le chemin critique part du registre
+d'adresse de lecture du maître~1 (\texttt{axi\_araddr\_reg}) et aboutit à
+l'arbitre d'adresse de lecture du crossbar (\texttt{addr\_arbiter\_ar}) : il
+traverse 7 niveaux de logique, pour 2,10\,ns de logique et 4,42\,ns de
+routage, soit 68\,\% du délai dans le routage. Le décodage d'adresse et
+l'arbitrage, placés directement derrière les registres des maîtres, fixent
+donc la fréquence. En mode SASD, le chemin critique va de l'arbitre partagé au
+registre d'adresse du contrôleur de la BRAM~1 : 5 niveaux de logique, 1,33\,ns
+de logique et 4,36\,ns de routage (77\,\%).
+
+\paragraph{Plan de masse}
+La figure~\ref{fig:q14floor} montre le placement : le crossbar (rouge)
+occupe le centre de la zone utilisée, les trois maîtres (vert) l'entourent et
+les contrôleurs de BRAM (cyan) sont repoussés vers le bas, à côté des colonnes
+de BRAM. Le circuit n'occupe qu'une petite partie du XC7Z020 : il n'y a pas de
+congestion, mais les blocs sont étalés de part et d'autre des colonnes de BRAM
+et de DSP. La figure~\ref{fig:q14path} confirme que le chemin critique traverse
+une de ces colonnes : il part de la tranche du maître~1, fait plusieurs allers
+et retours entre deux tranches voisines (logique de retenue puis
+décodage/arbitrage), puis franchit la colonne DSP pour atteindre l'arbitre.
+Le schéma de la figure~\ref{fig:q14sch} détaille les 19 cellules du chemin :
+la bascule \texttt{axi\_araddr\_reg[26]}, deux \texttt{CARRY4} (l'additionneur
+qui forme \texttt{M\_AXI\_ARADDR} dans le maître), puis des LUT6 du
+transacteur esclave, de l'arbitre de réponse et de l'arbitre d'adresse, jusqu'à
+l'entrée d'activation de \texttt{last\_rr\_hot\_reg[2]}. Les dix pires chemins
+ont tous la même origine et le même slack (0,175\,ns) : le problème est
+structurel, pas un accident de placement.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_q14_floorplan.png}
+\caption{Plan de masse (V0, SAMD) : crossbar en rouge, maîtres en vert,
+contrôleurs de BRAM en cyan.}
+\label{fig:q14floor}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_q14_chemin_critique.png}
+\caption{Chemin critique (Path~1) dans la vue \emph{Device} et les dix pires
+chemins de setup : 7 niveaux, 2,10\,ns de logique, 4,42\,ns de routage.}
+\label{fig:q14path}
+\end{figure}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_q14_schematic.png}
+\caption{Schéma du chemin critique : registre d'adresse et additionneur du
+maître~1 (à gauche), transacteur, arbitre de réponse et arbitre d'adresse du
+crossbar (à droite).}
+\label{fig:q14sch}
+\end{figure*}
+
+\paragraph{Améliorations mesurées}
+Le routage dominant le délai, deux leviers ont été essayés, chacun à partir
+de la configuration d'origine (script \texttt{q14\_melhorias.tcl}) :
+\begin{itemize}
+\item \textbf{M1} -- stratégie d'implémentation \emph{Performance\_Explore}
+(directives \emph{Explore} pour \texttt{opt}, \texttt{place},
+\texttt{phys\_opt} et \texttt{route}), sans toucher au circuit ;
+\item \textbf{M2} -- un \emph{AXI Register Slice} (v2.1) inséré entre chaque
+maître et le crossbar, qui coupe le chemin maître $\rightarrow$ arbitre.
+\end{itemize}
+Le coût en latence de M2 a été mesuré en simulation avec le banc de la Q1.2
+(scénarios A et B, 100\,MHz). Les résultats sont donnés dans le
+tableau~\ref{tab:q14} et la figure~\ref{fig:q14mel}.
+
+\begin{table*}[!t]
+\centering
+\caption{Améliorations de la Q1.4 (configuration SAMD, contrainte 7\,ns)}
+\label{tab:q14}
+\footnotesize
+\begin{tabular}{lccc}
+\hline
+ & V0 (origine) & M1 (stratégie) & M2 (reg.\ slices) \\
+\hline
+LUT & 1594 & 1582 & 1744 (+9\,\%) \\
+FF & 1543 & 1543 & 2141 (+39\,\%) \\
+WNS (ns) & 0,175 & 0,252 & 0,552 \\
+Fmax (MHz) & 146,5 & 148,2 (+1,2\,\%) & 155,1 (+5,9\,\%) \\
+Niveaux / routage & 7 / 68\,\% & 8 / 65\,\% & 7 / 66\,\% \\
+Puissance (W) & 0,136 & 0,138 & 0,143 \\
+Durée B, M0 / M1 / M2 ($\mu$s) & 32,7 / 27,3 / 32,7 & -- & 35,3 / 28,3 / 35,3 \\
+\hline
+\end{tabular}
+\end{table*}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_q14_melhorias.png}
+\caption{Fréquence maximale des trois versions et coût en latence des
+\emph{register slices} (scénario B).}
+\label{fig:q14mel}
+\end{figure}
+
+\textbf{M1} ne gagne que 0,08\,ns de slack (+1,2\,\% de Fmax). Ce gain est
+inférieur à la variabilité du placement-routage : la réimplémentation de la V0
+à la fin du script, avec la stratégie par défaut et la même netlist, donne un
+WNS estimé par le routeur de 0,32\,ns. Changer de stratégie ne règle donc pas
+un problème qui est structurel.
+
+\textbf{M2} est la seule amélioration nette en fréquence : le WNS passe de
+0,175 à 0,552\,ns, soit +5,9\,\% de Fmax, pour +150 LUT, +598 bascules et
++5\,\% de puissance. Le chemin critique garde 7 niveaux de logique, mais il ne
+part plus de l'additionneur d'adresse du maître. En contrepartie, chaque
+rafale coûte environ 2 cycles de plus (un étage de registres à l'aller et un
+au retour) : à 100\,MHz, les maîtres 0 et 2, qui font 128 rafales de 16 mots,
+mettent 8\,\% de temps en plus, et le maître~1, qui fait 64 rafales plus
+longues, 3,5 à 5\,\%. Aucune erreur n'apparaît dans les comparaisons.
+
+\paragraph{Bilan} Si l'on fait tourner chaque version à sa Fmax, le temps du
+scénario B passe de 22,3\,$\mu$s (V0) à 22,8\,$\mu$s (M2) : les deux cycles
+ajoutés par rafale coûtent plus que les 6\,\% de fréquence gagnés, pour une
+énergie légèrement supérieure (3,3 contre 3,0\,$\mu$J). Avec des rafales
+courtes comme ici, le \emph{register slice} n'est donc rentable que si la
+fréquence est imposée par le reste du système (par exemple pour atteindre
+150\,MHz). Il le serait davantage avec des rafales plus longues, où les
+2 cycles sont amortis. La piste suivante est de registrer l'adresse
+\emph{à l'intérieur} du maître, pour retirer l'additionneur du chemin sans
+ajouter de latence au protocole.
+
+\subsection{Q1.5 -- Validation sur la Zybo Z7-20}
+
+La carte disponible est une Zybo Z7-20. Son circuit est le même XC7Z020, mais
+en boîtier \texttt{clg400} : le bitstream de la ZedBoard ne peut pas y être
+chargé. Une copie du projet a donc été reciblée sur \texttt{xc7z020clg400-1}
+avec un nouveau fichier de contraintes (script \texttt{q15\_zybo.tcl}). Le
+projet ZedBoard reste inchangé. L'horloge de la Zybo est de 125\,MHz (broche
+K17) ; la contrainte de 7\,ns est conservée, plus sévère que l'horloge réelle.
+La Zybo n'ayant que quatre LED simples, les sorties sont réparties comme dans
+le tableau~\ref{tab:zybo}.
+
+\begin{table}[!t]
+\caption{Q1.5 : brochage sur la Zybo Z7-20 (LVCMOS33)}
+\label{tab:zybo}
+\centering
+\begin{tabular}{lll}
+\toprule
+Signal & Élément & Broche \\
+\midrule
+\texttt{myClock} & oscillateur 125\,MHz & K17 \\
+\texttt{myReset} (actif à 0) & SW0 & G15 \\
+\texttt{init} M0 / M1 / M2 & BTN0 / BTN1 / BTN2 & K18 / P16 / K19 \\
+\texttt{txn\_done} M0 / M1 / M2 & LD0 / LD1 / LD2 & M14 / M15 / G14 \\
+\texttt{error} M0 & LD3 & D18 \\
+\texttt{error} M1 / M2 & LD5 / LD6 (rouge) & Y11 / V16 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Toutes les contraintes sont respectées sur la Zybo, et les résultats
+d'implémentation sont très proches de ceux de la ZedBoard
+(tableau~\ref{tab:zybocmp}). Les ressources sont les mêmes à 1\,\% près. Le
+chemin critique est le même, du registre d'adresse du maître~1 à l'arbitre
+d'adresse de lecture du crossbar (6 niveaux, 70\,\% de routage). L'écart de
+WNS (0,03\,ns) est du même ordre que la variabilité du placement-routage
+observée en Q1.4. Les conclusions des Q1.3 et Q1.4 restent donc valables sur
+la Zybo, et le circuit fonctionne avec une marge à 125\,MHz.
+
+\begin{table}[!t]
+\caption{Q1.5 : configuration d'origine, ZedBoard et Zybo (contrainte 7\,ns)}
+\label{tab:zybocmp}
+\centering
+\begin{tabular}{lrr}
+\toprule
+ & ZedBoard (\texttt{clg484}) & Zybo (\texttt{clg400}) \\
+\midrule
+LUT / FF & 1594 / 1543 & 1579 / 1543 \\
+BRAM (RAMB36) & 6 & 6 \\
+WNS / WHS (ns) & 0,175 / 0,043 & 0,209 / 0,047 \\
+$F_{\max}$ (MHz) & 146,5 & 147,3 \\
+Puissance totale / dyn. (W) & 0,136 / 0,029 & 0,137 / 0,030 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Test sur carte}
+Le bitstream a été chargé sur la Zybo Z7-20 par JTAG (Hardware Manager), puis
+les trois maîtres ont été lancés un par un avec les boutons BTN0, BTN1 et BTN2
+(fig.~\ref{fig:zybo}). À chaque appui, la LED \texttt{txn\_done} du maître
+correspondant s'allume et reste allumée, alors que les LED d'erreur (LD3, LD5
+et LD6) restent éteintes. Chaque maître a donc écrit ses 4\,Ko dans sa BRAM à
+travers le crossbar, les a relus et les a trouvés identiques. \textbf{Le NoC~3x3
+est validé sur carte}, comme il l'avait été en simulation (Q1.1).
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.95\textwidth]{fig_q15_zybo.jpg}
+\caption{Q1.5 : test sur la Zybo Z7-20. (a) Carte programmée (LED DONE verte),
+aucune transaction ; (b) à (d) après le lancement successif des maîtres M0, M1
+et M2 : les LED \texttt{txn\_done} LD0, LD1 puis LD2 s'allument, et aucune LED
+d'erreur ne s'allume.}
+\label{fig:zybo}
+\end{figure*}
+
+Ce test valide le fonctionnement, mais pas la latence : les transactions
+durent quelques dizaines de microsecondes, bien en deçà de ce que l'œil
+perçoit. Un analyseur logique intégré (ILA) sur les canaux AXI du crossbar
+permettra de mesurer la latence sur la carte et de la comparer à la
+simulation. Nous n'avons pas fait cette mesure : la latence sur carte de
+la Q2 et de la Q3 est mesurée par le \emph{timer} de l'ARM.
+
+% ======================================================================
+\section{Q2 -- Multicœur : un ARM et deux MicroBlaze}
+\label{sec:q2}
+
+\input{q2_multicore}
+
+% ======================================================================
+\section{Q3 -- Programmation fork-join}
+\label{sec:q3}
+
+\input{q3_forkjoin}
+
+% ======================================================================
+\section{Conclusion}
+
+Le NoC~3x3 d'exemple a été migré vers Vivado~2026.1 et validé en
+simulation et sur carte. Les mesures de la Q1.2 montrent un coût fixe
+d'environ 10 cycles par rafale. Elles montrent aussi que trois maîtres
+atteignent 751\,Mo/s sur trois mémoires, mais seulement 347\,Mo/s sur une
+même mémoire. En Q1.3, le crossbar occupe plus de la moitié des LUT du
+design. Le mode SASD divise ces LUT par 3, mais il fait passer les transferts
+un par un (299\,Mo/s) et consomme plus d'énergie par transfert. Le mode SAMD
+mono-thread est au moins aussi bon que l'origine sur tous les critères. C'est
+la configuration gardée pour la suite.
+
+Le multicœur de la Q2 relie l'ARM et deux MicroBlaze au NoC et a été validé
+sur carte. Le crossbar reste le plus gros bloc (28\,\% des LUT) et porte
+le chemin critique, qui part de l'ARM. La fréquence de la logique
+programmable (112\,MHz) est donc limitée par l'interconnexion, pas par
+les cœurs. Trois domaines d'horloge donnent aux MicroBlaze +25\,\% de
+fréquence par rapport à la base à 100\,MHz, sans LUT en plus.
+
+En Q3, le gain du fork-join dépend du rapport entre le calcul et la
+communication par point. Sur la
+transformation d'un nuage lidar, l'ARM calcule un point en 0,26\,µs mais
+met 1,6\,µs à l'envoyer et à le relire, donc aucun fork-join ne gagne.
+Le modèle $T(c)$ donne la règle $t_{\text{ARM}} > t_{\text{com}}$ et
+prévoit les temps à moins de 1\,\% près quand le calcul par point
+augmente. Quand le calcul par point
+augmente, le fork-join gagne : 1,25 avec trois cœurs et 1,48 avec cinq.
+Pour cette application, les deux améliorations qui comptent sont la FPU
+dans les MicroBlaze (temps divisé par 24) et la suppression de la copie
+par l'ARM, que l'accélérateur HLS obtient en lisant la DDR lui-même
+(speedup de 2,87). Un fork-join avec des MicroBlaze qui lisent eux-mêmes
+leurs points, par exemple par DMA, serait l'étape suivante.
+
+% ======================================================================
+\section*{Reproductibilité}
+{\raggedright
+
+Tous les chemins ci-dessous sont ceux du Drive du groupe.
+Le projet d'exemple migré est dans \texttt{projets Vivado/crossbarSimple/axiCrossBar/}
+(banc de test d'origine \texttt{design\_tb.vhd} et configuration
+\texttt{design\_tb\_behav.wcfg}) ; sa copie pour la Zybo est dans
+\texttt{axiCrossBar\_zybo/}. Les scripts sont dans
+\texttt{Logiciel embarqué/scripts/} :
+\texttt{tb\_q12.vhd} (banc de test automatique), \texttt{q1\_comum.tcl}
+(sorties \texttt{txn\_done} et \texttt{error}, contraintes des LED),
+\texttt{q12\_simulacao.tcl} (scénarios de la Q1.2),
+\texttt{q13\_implementacao.tcl} et \texttt{q13\_complementos.tcl} (variantes
+de la Q1.3), \texttt{q14\_melhorias.tcl} (améliorations de la Q1.4, reprise
+automatique après un arrêt de Vivado), \texttt{q15\_zybo.tcl} (projet
+reciblé sur la Zybo Z7-20 et bitstream de la Q1.5), ainsi que
+\texttt{q2\_base.tcl}, \texttt{q2\_freq\_sweep.tcl} et
+\texttt{q2\_mb\_variants.tcl} (multicœur, fréquences et options de la Q2).
+
+\texttt{projets Vivado/Q2\_multicore} contient les bitstreams et les
+scripts des versions RISC-V (\texttt{q2\_mbv\_variants.tcl}) et à cinq
+cœurs (\texttt{q2\_5cores.tcl}). \texttt{Logiciel embarqué/Q3\_forkjoin}
+contient le code des trois cœurs, l'expérience des piétons
+(\texttt{Q3\_extra}), les cinq cœurs (\texttt{Q3\_5cores}),
+l'accélérateur (\texttt{Q3\_hls}) et les scripts qui compilent et chargent
+toutes les versions. \texttt{Résultats/} contient, pour chaque question,
+les rapports Vivado, les sorties UART, les CSV et le script des figures.
+\par}
+
+% ======================================================================
+\begin{thebibliography}{99}
+
+\bibitem{benini2002}
+L.~Benini et G.~De~Micheli, «~Networks on chips: a new SoC paradigm~»,
+\emph{IEEE Computer}, vol.~35, n\textsuperscript{o}~1, p.~70--78, 2002.
+
+\bibitem{axi}
+Arm, \emph{AMBA AXI and ACE Protocol Specification}, IHI~0022.
+
+\bibitem{pg059}
+AMD Xilinx, \emph{AXI Interconnect LogiCORE IP Product Guide} (AXI Crossbar), PG059.
+
+\bibitem{pg247}
+AMD Xilinx, \emph{SmartConnect LogiCORE IP Product Guide}, PG247.
+
+\bibitem{pg085}
+AMD Xilinx, \emph{AXI4-Stream Infrastructure IP Suite Product Guide}, PG085.
+
+\bibitem{pg125}
+AMD Xilinx, \emph{AXI Traffic Generator LogiCORE IP Product Guide}, PG125.
+[En ligne]. Disponible :
+\url{https://docs.amd.com/r/en-US/pg125-axi-traffic-gen/Introduction}
+
+\bibitem{pg078}
+AMD Xilinx, \emph{AXI Block RAM (BRAM) Controller LogiCORE IP Product Guide}, PG078.
+
+\bibitem{pg058}
+AMD Xilinx, \emph{Block Memory Generator LogiCORE IP Product Guide}, PG058.
+
+\bibitem{ug984}
+AMD Xilinx, \emph{MicroBlaze Processor Reference Guide}, UG984.
+
+\bibitem{ug1629}
+AMD, \emph{MicroBlaze V Processor Reference Guide}, UG1629.
+
+\bibitem{ug1399}
+AMD, \emph{Vitis High-Level Synthesis User Guide}, UG1399.
+
+\bibitem{cva6}
+F.~Zaruba et L.~Benini, «~The cost of application-class processing: energy and
+performance analysis of a Linux-ready 1.7-GHz 64-bit RISC-V core in 22-nm FDSOI
+technology~», \emph{IEEE Transactions on VLSI Systems}, vol.~27,
+n\textsuperscript{o}~11, p.~2629--2640, 2019.
+
+\end{thebibliography}
+
+\end{document}

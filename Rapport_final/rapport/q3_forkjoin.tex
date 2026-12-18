@@ -1,0 +1,713 @@
+% ======================================================================
+% Section Q3 -- Programmation fork-join (incluse par rapport.tex : \input{q3_forkjoin})
+% Organisation calquee sur l'enonce : Q3.1 (diapo 18), Q3.2 (19), Q3.3 a Q3.6 (20.1 a 20.4),
+% Q3.7 (21), Q3.8 (22), Q3.9 bilan.
+% Figures : figures/fig_q3_*.png -- Donnees : Resultats/Q3_forkjoin
+% ======================================================================
+
+\subsection{Q3.1 -- Fonctions robotiques et graphe fork-join}
+\label{sec:q31}
+
+
+Avant toute décision, un robot terrestre doit exprimer les mesures de son
+lidar dans son propre repère. Un point mesuré $\mathbf{p}_{\text{lidar}}$
+devient
+\begin{equation}
+\mathbf{p}_{\text{robot}} = R\,\mathbf{p}_{\text{lidar}} + \mathbf{t},
+\label{eq:transfo}
+\end{equation}
+où $R$ est la matrice de rotation du capteur et $\mathbf{t}$ sa position sur
+le robot. Le robot cherche ensuite l'obstacle le plus proche dans le plan
+horizontal et ralentit s'il est à moins d'un mètre. Chaque point se calcule
+seul, sans attendre les autres. Il demande 9 multiplications et 9 additions en virgule flottante pour la
+transformation, puis 2 multiplications, une addition et une comparaison pour
+la distance. Le calcul se découpe donc facilement en fork-join.
+
+Le nuage de points est synthétique, mais généré sur la carte et toujours
+identique : un lidar à 4 nappes d'élévation ($-0{,}1$, $0$, $0{,}1$ et
+$0{,}2$\,rad), au centre d'une pièce de $6\times4$\,m qui contient un pilier
+de 15\,cm de rayon, avec un bruit de $\pm1$\,cm, soit $N=1200$ points. Le
+capteur est tourné de 30° en lacet et de 5° en tangage, et placé 20\,cm devant
+le centre du robot, à 35\,cm de hauteur.
+
+
+
+\paragraph{Graphe fork-join}
+Le graphe suit le modèle fork-join du sujet (fig.~\ref{fig:q3_graphe}) :
+\begin{itemize}
+\item \textbf{T0} (ARM) génère le nuage de points dans le repère du lidar ;
+\item \textbf{T1} (ARM) calcule $R$ et $\mathbf{t}$ (seuls sinus et cosinus du
+programme) et réalise le \emph{fork} ;
+\item \textbf{F1 à F5} (cœurs en parallèle) appliquent \eqref{eq:transfo} à
+une tranche de points et en retiennent le point le plus proche ;
+\item \textbf{F6} (ARM) réalise le \emph{join} : attente des autres cœurs,
+relecture des points transformés et fusion des minimums ;
+\item \textbf{F7} (ARM) décide (ralentir ou continuer) et \textbf{F8} affiche
+les résultats et les temps sur l'UART.
+\end{itemize}
+Les fonctions parallèles F1 à F5 du sujet sont ici des instances de la même
+fonction F, appliquées à des tranches disjointes du nuage (parallélisme de
+données) : F1 sur l'ARM, F2 et F3 sur les deux MicroBlaze de la Q2, et F2 à
+F5 sur les quatre MicroBlaze de la version à cinq cœurs (Q3.4). Ce choix
+correspond à la nature du traitement, où tous les points subissent le même
+calcul.
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[>=stealth, node distance=4mm,
+  arm/.style={draw, rounded corners=2pt, fill=red!12, minimum height=5mm, font=\footnotesize},
+  par/.style={draw, rounded corners=2pt, fill=blue!12, minimum height=5mm, font=\footnotesize}]
+\node[arm] (t0) {T0};
+\node[arm, right=of t0] (t1) {T1};
+\node[par, right=8mm of t1] (f2) {F2 (MB1)};
+\node[par, above=2mm of f2] (f1) {F1 (ARM)};
+\node[par, below=2mm of f2] (f3) {F3 (MB2)};
+\node[arm, right=8mm of f2] (f6) {F6};
+\node[arm, right=of f6] (f7) {F7};
+\node[arm, right=of f7] (f8) {F8};
+\draw[->] (t0) -- (t1);
+\foreach \f in {f1,f2,f3} {\draw[->] (t1) -- (\f.west); \draw[->] (\f.east) -- (f6);}
+\draw[->] (f6) -- (f7); \draw[->] (f7) -- (f8);
+\node[font=\scriptsize, above=0mm of t1.north east, anchor=south west] {fork};
+\node[font=\scriptsize, above=0mm of f6.north west, anchor=south east] {join};
+\end{tikzpicture}
+\caption{Q3 : graphe fork-join à trois cœurs. Rouge : ARM seul ; bleu :
+cœurs en parallèle. À cinq cœurs, F4 et F5 s'ajoutent sur MB3 et MB4.}
+\label{fig:q3_graphe}
+\end{figure}
+
+\paragraph{Répartition des points}
+Deux répartitions de F sont comparées. En \emph{parts égales}, chaque cœur
+reçoit 400 points. En \emph{parts proportionnelles}, chaque cœur est d'abord
+mesuré seul sur 600 points, puis reçoit un nombre de points proportionnel à
+sa vitesse ; la part de chaque MicroBlaze est arrondie vers le bas, puis
+réduite tant qu'il finirait après l'ARM, car le join attend le cœur le plus
+lent.
+
+\paragraph{Temps du graphe}
+Avec les notations du sujet, $t_{01}$ (T0, génération du nuage) vaut
+3\,674\,µs et T1 (calcul de $R$ et $\mathbf{t}$) 2\,µs ; $t_{16}$ correspond
+au fork, à F et au join, détaillés en Q3.3 ; F6 est compté dans le join ;
+F7 se réduit à une comparaison et F8 à l'affichage UART, qui n'est pas
+chronométré pour ne pas fausser les mesures. Dans un robot réel, T0 serait
+l'acquisition du lidar, qui ne dépend pas du multicœur. Les speedups sont
+donc calculés sur la partie parallélisable seule (ARM seul : 316\,µs). Sur la
+boucle complète, la loi d'Amdahl limiterait le gain : F ne représente que
+8\,\% du temps ($p = 316/3\,992$), si bien qu'une accélération infinie de F
+ne donnerait au plus que $1/(1-p) \approx 1{,}09$.
+
+\subsection{Q3.2 -- Programmes sur chaque processeur}
+\label{sec:q32}
+
+
+Chaque processeur exécute son propre programme : un programme pour l'ARM
+(T0, T1, sa tranche de F, F6 à F8) et un programme commun aux MicroBlaze,
+qui ne diffère que par le numéro du cœur.
+
+\paragraph{Mémoire partagée}
+La Q3 réutilise sans modification le matériel et le protocole GO/DONE de la
+Q2 : trois BRAM de 8\,Ko vues par les trois cœurs à
+travers le NoC, dont le dernier mot sert de drapeau. Le
+tableau~\ref{tab:q3mem} donne leur contenu. Au \emph{fork}, l'ARM écrit $R$,
+$\mathbf{t}$ et la taille des trois tranches dans la BRAM~0, copie la tranche
+de chaque MicroBlaze dans sa BRAM (12 octets par point, au plus 680 points),
+puis incrémente GO. Chaque MicroBlaze transforme ses points sur place, écrit
+son minimum et répond DONE~=~GO. Pendant ce temps, l'ARM traite sa propre
+tranche. Une barrière \texttt{dsb} avant le GO garantit que toutes les
+écritures arrivent avant lui : la zone du PL est déclarée
+\emph{strongly-ordered} et sans cache dans la MMU de l'ARM. Les MicroBlaze
+doivent démarrer avant l'ARM, sinon ils prennent le GO déjà incrémenté pour
+valeur de départ et attendent sans fin.
+
+\begin{table}[!t]
+\caption{Q3 : organisation de la mémoire partagée}
+\label{tab:q3mem}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lll}
+\toprule
+BRAM & Contenu & Écrit par \\
+\midrule
+0 & $R$, $\mathbf{t}$, taille des tranches ; GO (+0x1FFC) & ARM \\
+1 & points de MB1 (transformés sur place) & ARM, MB1 \\
+  & minimum (+0x1FE0) ; DONE (+0x1FFC) & MB1 \\
+2 & idem pour MB2 & ARM, MB2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Chaîne logicielle et mesure}
+Les programmes C (un pour l'ARM, un commun aux MicroBlaze) sont
+compilés sans interface graphique par un script Python de Vitis~2026.1
+(\texttt{vitis -s build\_q3.py}), qui crée la plateforme à partir du
+\texttt{.xsa} de la Q2 et un domaine \emph{standalone} par cœur. Un script
+\texttt{xsdb} charge le bitstream, initialise le système de traitement, puis
+les programmes des MicroBlaze avant celui de l'ARM, qui donne le départ. Les
+temps sont lus sur le compteur global de l'ARM (333\,MHz, ARM à 667\,MHz) et
+moyennés sur 10 exécutions. Le temps total est décomposé en \emph{fork}
+(écritures dans les BRAM), \emph{F} (du GO aux deux DONE), et \emph{join}
+(relecture). Pour vérifier les résultats, chaque fork-join est comparé à
+l'ARM seul, point par point.
+
+\paragraph{Chaque programme seul}
+Avant tout fork-join, chaque programme est exécuté seul sur son processeur,
+sur 600 points (lignes de calibration du tableau~\ref{tab:q3fpu}). L'ARM traite un point en 263\,ns (environ 175 cycles), un MicroBlaze avec
+FPU en 4,82\,µs (environ 600 cycles) : l'ARM est 18 fois plus rapide. Les
+mesures des deux MicroBlaze diffèrent de moins de 0,5\,\%.
+
+\subsection{Q3.3 -- Évaluation des temps d'exécution}
+\label{sec:q33}
+
+\begin{table*}[!t]
+\caption{Q3 : versions matérielles des MicroBlaze (1200 points). Pareto : non dominée en LUT, temps et énergie du fork-join en parts égales.}
+\label{tab:q3versions}
+\centering
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{lrrrrrrrrrl}
+\toprule
+ & $f_{\text{MB}}$ & \multicolumn{2}{c}{Un point sur un MB} & \multicolumn{2}{c}{Parts égales} & Parts prop. & & & & \\
+Version & (MHz) & (µs) & (cycles) & (ms) & (mJ) & (µs) & LUT & DSP & $P$ (W) & Pareto \\
+\midrule
+\texttt{base}             & 100 & 143,1 & 14\,300 & 58,7 & 93,4 & 327 & 4060 & 0  & 1,591 & dominée \\
+\texttt{mc\_111\_125\_125}  & 125 & 115,2 & 14\,400 & 47,4 & 75,8 & 327 & 3948 & 0  & 1,598 & oui \\
+\texttt{v2\_mul}          & 125 & 73,4  & 9\,170  & 30,7 & 49,6 & 332 & 3956 & 6  & 1,615 & oui \\
+\texttt{v4\_fpu}          & 125 & 4,82  & 603     & 3,20 & 5,23 & 482 & 5158 & 4  & 1,637 & oui \\
+\texttt{v6\_full}         & 125 & 4,79  & 598     & 3,14 & 5,20 & 476 & 6125 & 10 & 1,654 & exclue$^{*}$ \\
+\midrule
+\texttt{mbv\_base} (RISC-V)       & 125 & 57,0 & 7\,120 & 24,1 & 38,6 & 334 & 5194  & 0  & 1,603 & dominée \\
+\texttt{mbv\_fpu\_111} (RISC-V)   & 111 & 5,48 & 609    & 3,44 & 5,73 & 461 & 11\,218 & 12 & 1,665 & dominée \\
+\bottomrule
+\multicolumn{11}{l}{\footnotesize $^{*}$ WNS négatif à 125\,MHz ($-0{,}42$\,ns) : mesurée sur la carte, mais hors spécification, donc hors du front.}
+\end{tabular}
+\end{table*}
+
+\begin{table}[!t]
+\caption{Q3 : décomposition des temps, version \texttt{v4\_fpu} (1200 points, moyenne de 10 exécutions, µs)}
+\label{tab:q3fpu}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{lcrrrrrr}
+\toprule
+ & Points & & \multicolumn{2}{c}{F} & & & \\
+Expérience & A / M1 / M2 & Fork & ARM & DONE & Join & Total & $S$ \\
+\midrule
+ARM seul           & 1200/0/0    & --  & 316 & --   & --  & 316  & 1,00 \\
+ARM, calibration   & 600/0/0     & 3   & 158 & --   & --  & 162  & -- \\
+MB1, calibration   & 0/600/0     & 452 & --  & 2892 & 497 & 3841 & -- \\
+FJ, parts égales   & 400/400/400 & 602 & 105 & 1934 & 659 & 3196 & 0,10 \\
+FJ, parts prop.    & 1082/59/59  & 92  & 285 & 293  & 96  & 482  & 0,66 \\
+\bottomrule
+\multicolumn{8}{l}{\scriptsize F, DONE : du GO aux DONE des MicroBlaze ; $S$ : speedup.}
+\end{tabular}
+\end{table}
+
+\subsubsection{Version de référence \texttt{v4\_fpu}}
+Le tableau~\ref{tab:q3fpu} détaille la version \texttt{v4\_fpu} de la Q2
+(MicroBlaze avec FPU, 125\,MHz). Dans toutes les mesures et pour toutes les
+versions, l'écart maximal avec la référence est de 0\,µm : les cœurs
+appliquent les mêmes opérations flottantes dans le même ordre et obtiennent
+des résultats identiques bit à bit. L'obstacle le plus proche est le pilier,
+à 703\,mm du robot, et F7 commande de ralentir.
+
+
+\paragraph{Communication}
+Envoyer 400 points à chaque MicroBlaze (2400 mots) prend 602\,µs, et les
+relire 659\,µs : environ 0,25\,µs par mot de 32 bits entre l'ARM et une BRAM,
+à travers le port maître GP0 et le NoC. Un point (3 mots écrits et 3 relus)
+coûte donc environ 1,6\,µs de communication, six fois le temps que l'ARM met
+à le calculer. C'est le résultat central de cette partie : \textbf{pour cette
+fonction, confier un point à un MicroBlaze coûte plus cher que de le calculer
+sur l'ARM}, même si le MicroBlaze calculait instantanément.
+
+\paragraph{Répartitions}
+En parts égales, les MicroBlaze reçoivent 800 points qu'ils traitent 18 fois
+plus lentement que l'ARM, et la communication s'y ajoute : le fork-join est
+10 fois plus lent que l'ARM seul. La répartition proportionnelle fait
+mieux (59 points par MicroBlaze), mais elle ne tient compte que des vitesses
+de calcul, pas de la communication : les 92\,µs de fork et les 96\,µs de join
+s'ajoutent au calcul de l'ARM, et le résultat (482\,µs) reste 1,5 fois plus
+lent que l'ARM seul. Le meilleur choix, ici, est de ne rien envoyer aux
+MicroBlaze ; l'expérience de la section~\ref{sec:q3extra} montre quand cela
+change.
+
+\subsubsection{Configurations des MicroBlaze}
+
+Le même logiciel a été exécuté sur les versions matérielles de la Q2 :
+\texttt{base} (100\,MHz, sans option), la configuration multi-horloge
+\texttt{mc\_111\_125\_125}, puis des MicroBlaze à 125\,MHz avec multiplieur
+matériel (\texttt{v2\_mul}), FPU (\texttt{v4\_fpu}), ou FPU, multiplieur,
+diviseur et \emph{barrel shifter} (\texttt{v6\_full}). Les options du
+compilateur suivent le matériel (\texttt{-mxl-soft-mul},
+\texttt{-mno-xl-soft-mul}, \texttt{-mhard-float}). Le
+tableau~\ref{tab:q3versions} et la figure~\ref{fig:q3temps} donnent les
+résultats ; l'énergie et le compromis de Pareto sont discutés en Q3.7 et Q3.8.
+
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig_q3_temps_par_point.png}
+\caption{Q3 : temps de traitement d'un point par un MicroBlaze selon la
+version (échelle logarithmique) ; la ligne verte est le temps de l'ARM.}
+\label{fig:q3temps}
+\end{figure}
+
+\paragraph{Le calcul flottant domine}
+Sans FPU, chaque opération flottante est émulée en logiciel et un point
+demande environ 14\,300 cycles. Les versions \texttt{base} et
+\texttt{mc\_111\_125\_125} font le même nombre de cycles : passer de 100 à
+125\,MHz réduit le temps de 20\,\%, exactement le rapport des fréquences. Le
+multiplieur matériel accélère les routines d'émulation (1,6 fois). La FPU
+divise le temps par 24 : c'est l'option décisive pour cette fonction, pour
+environ 1\,200 LUT de plus que \texttt{mc\_111\_125\_125}. Le diviseur et le
+\emph{barrel shifter} de \texttt{v6\_full} n'apportent plus que 0,7\,\%, car
+la transformation ne fait ni division ni décalage, pour 970 LUT de plus.
+De plus, \texttt{v6\_full} ne respecte pas la contrainte de temps à
+125\,MHz (WNS de $-0{,}42$\,ns). Elle a fonctionné sur la carte, mais hors
+spécification, et n'est pas retenue.
+Même avec FPU, le MicroBlaze reste 3,4 fois plus lent que l'ARM en cycles par
+point ; une partie de ces cycles vient des six accès mot à mot à sa BRAM à
+travers le NoC.
+
+\subsubsection{Rentabilité du fork-join selon le calcul par point}
+\label{sec:q3extra}
+
+\paragraph{Principe}
+Pour faire varier le rapport entre calcul et communication sans changer la
+communication, chaque cœur cherche aussi, pour chaque point transformé, le
+plus proche de $M$ piétons, et compte les points à moins de 50\,cm de l'un
+d'eux (association lidar--piétons pour la navigation sociale). Les positions
+des piétons sont écrites une fois dans la BRAM~0 et copiées par chaque
+MicroBlaze dans sa mémoire locale : le calcul par point augmente avec $M$, la
+communication par point reste fixe. L'expérience est faite sur
+\texttt{v4\_fpu} pour $M \in \{0, 8, 32, 128, 256\}$, en 5 exécutions par
+mesure, sans modifier les programmes précédents.
+
+\paragraph{Répartition tenant compte de la communication}
+Soit $c$ le nombre de points confiés à chaque MicroBlaze, $t_A$ et $t_M$ les
+temps de calcul d'un point sur l'ARM et sur un MicroBlaze, et $t_c$ le coût
+de communication d'un point (envoi et relecture, à la charge de l'ARM). Le
+temps de la trame est alors
+\begin{equation}
+T(c) = 2c\,t_c + \max\bigl((N-2c)\,t_A,\; c\,t_M\bigr).
+\label{eq:tc}
+\end{equation}
+L'ARM mesure $t_A$, $t_M$ et $t_c$ à chaque valeur de $M$ et choisit le $c$
+qui minimise $T(c)$. Confier deux points aux MicroBlaze retire $2t_A$ au
+travail de l'ARM mais lui ajoute $2t_c$ : le fork-join n'est rentable que
+si $t_A > t_c$, c'est-à-dire si \textbf{calculer un point sur l'ARM coûte
+plus cher que de le transmettre}. Sans communication, le gain serait borné
+par la somme des vitesses, $S_{\max} = 1 + 2\,t_A/t_M$.
+
+\begin{table}[!t]
+\caption{Q3 : fork-join selon le nombre de piétons $M$ (\texttt{v4\_fpu}, 1200 points)}
+\label{tab:q3extra}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{rrrrrrrrr}
+\toprule
+ & $t_A$ & $t_M$ & $t_c$ & & \multicolumn{2}{c}{$T$ (µs)} & \multicolumn{2}{c}{Speedup} \\
+$M$ & (ns) & (ns) & (ns) & $c$ & modèle & mesure & optim. & égal \\
+\midrule
+0   & 245    & 4\,839   & 1\,590 & 0   & 294     & 300     & 0,98 & 0,09 \\
+8   & 1\,033 & 10\,384  & 1\,601 & 0   & 1\,240  & 1\,244  & 1,00 & 0,23 \\
+32  & 3\,454 & 26\,855  & 1\,640 & 122 & 3\,703  & 3\,711  & 1,11 & 0,34 \\
+128 & 12\,863 & 92\,658 & 1\,787 & 130 & 12\,555 & 12\,625 & 1,22 & 0,40 \\
+256 & 25\,368 & 180\,358 & 1\,983 & 131 & 24\,315 & 24\,375 & 1,25 & 0,41 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig_q3_speedup_pietons.png}
+\caption{Q3 : speedup du fork-join selon le nombre de piétons $M$, comparé au
+maximum sans communication $1 + 2\,t_A/t_M$.}
+\label{fig:q3pietons}
+\end{figure}
+
+\paragraph{Résultats}
+Le tableau~\ref{tab:q3extra} et la figure~\ref{fig:q3pietons} confirment le
+critère. Pour $M=0$ et $M=8$, $t_A$ reste inférieur à $t_c \approx 1{,}6$\,µs,
+le modèle ne donne aucun point aux MicroBlaze et le temps est celui de l'ARM
+seul. Dès $M=32$, $t_A$ dépasse $t_c$ et le fork-join devient plus rapide que
+l'ARM seul : speedup de 1,11, puis 1,22 et 1,25 pour $M=128$ et 256, proche
+du maximum théorique de 1,28 imposé par l'écart de vitesse (un MicroBlaze
+reste environ 7 fois plus lent que l'ARM). Le modèle~\eqref{eq:tc} prédit le
+temps mesuré à moins de 0,6\,\% près dès que les MicroBlaze travaillent.
+Les parts égales restent 2,4 à 11 fois plus lentes que l'ARM seul : avec des
+cœurs aussi différents, la répartition compte autant que le parallélisme.
+
+\paragraph{Efficacité}
+L'efficacité classique $S/n$ vaut au mieux $1{,}25/3 = 0{,}42$, mais elle
+suppose trois cœurs identiques. Rapporté au gain maximal permis par les
+vitesses réelles, le fork-join optimisé atteint $1{,}25/1{,}28 = 97\,\%$ de
+ce qui est possible pour $M=256$ : la communication ne coûte plus que
+3\,\% quand le calcul par point est assez lourd.
+
+\subsection{Q3.4 -- Multicœur à cinq cœurs et cœurs RISC-V}
+\label{sec:q34}
+
+\subsubsection{Cinq cœurs (1 ARM + 4 MicroBlaze)}
+\label{sec:q35}
+
+\paragraph{Matériel}
+Comme le demande le sujet, le multicœur \texttt{v4\_fpu} a été étendu à cinq cœurs par un script Tcl
+(\texttt{q2\_5cores.tcl}) : deux MicroBlaze supplémentaires, avec la même
+configuration et leur propre mémoire locale, un module de débogage à quatre
+ports, et un crossbar porté à 5 entrées et 5 sorties avec deux BRAM de plus
+(BRAM~3 en 0x4600\_0000 et BRAM~4 en 0x4800\_0000). Les horloges restent
+111/125/125\,MHz et la contrainte de temps est respectée (WNS positif sur
+les trois domaines). Le design occupe 9\,973 LUT, contre 5\,158 pour la
+version à trois cœurs (+93\,\%), pour une puissance estimée de 1,725\,W
+(+5\,\%). Le logiciel est le même que celui de la
+section~\ref{sec:q3extra}, généralisé à quatre MicroBlaze : chacun traite
+la tranche placée dans sa BRAM, et l'ARM attend les quatre DONE. Le même
+binaire mesure, sur le même matériel, le fork-join à 3 cœurs (MB1 et MB2
+seuls) et à 5 cœurs, ce qui rend la comparaison directe.
+
+\paragraph{Répartition}
+Le modèle~\eqref{eq:tc} se généralise à $K$ MicroBlaze :
+$T(c) = K c\,t_c + \max\bigl((N-Kc)\,t_A,\; c\,t_M\bigr)$, avec un gain
+maximal sans communication $S_{\max} = 1 + K\,t_A/t_M$.
+
+\begin{table}[!t]
+\caption{Q3 : fork-join optimisé à 3 et 5 cœurs sur le même matériel
+(\texttt{v4\_fpu} étendu, 1200 points). Énergie : $P \times T$, avec
+1,637\,W (matériel à 3 cœurs) et 1,725\,W (à 5 cœurs).}
+\label{tab:q35}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{rrrrrrrr}
+\toprule
+ & \multicolumn{2}{c}{Speedup 3 cœurs} & \multicolumn{3}{c}{Speedup 5 cœurs} & \multicolumn{2}{c}{Énergie (mJ)} \\
+$M$ & mesuré & $S_{\max}$ & $c$ & mesuré & $S_{\max}$ & 3 cœurs & 5 cœurs \\
+\midrule
+0   & 0,98 & 1,10 & 0   & 0,98 & 1,20 & 0,49 & 0,52 \\
+8   & 1,00 & 1,19 & 0   & 1,00 & 1,39 & 2,04 & 2,15 \\
+32  & 1,11 & 1,25 & 101 & 1,21 & 1,51 & 6,08 & 5,87 \\
+128 & 1,22 & 1,27 & 107 & 1,43 & 1,55 & 20,7 & 18,6 \\
+256 & 1,24 & 1,28 & 108 & 1,48 & 1,56 & 39,9 & 35,4 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Résultats}
+Le tableau~\ref{tab:q35} résume les mesures ; toutes les exécutions donnent
+les mêmes points transformés et le même nombre de points proches d'un piéton
+que l'ARM seul. Chaque MicroBlaze a le même temps par point quand il
+travaille seul ou avec les trois autres : chacun lit sa propre BRAM, et les
+chemins de données parallèles du crossbar (mode SAMD, Q1) évitent toute
+contention. Le coût de communication par point reste d'environ 1,6\,µs, car
+c'est toujours l'ARM qui envoie et relit les points.
+\begin{itemize}
+\item Sans piétons ou avec 8 piétons, $t_A < t_c$ : le modèle ne confie
+aucun point aux MicroBlaze, à 3 comme à 5 cœurs, et le temps est celui de
+l'ARM seul. Ajouter des cœurs ne change rien quand la communication domine.
+\item Dès 32 piétons, les deux MicroBlaze supplémentaires sont utiles : le
+speedup passe de 1,11 à 1,21, puis de 1,22 à 1,43 pour $M = 128$ et de 1,24
+à 1,48 pour $M = 256$, soit 95\,\% du maximum $S_{\max} = 1{,}56$. Le modèle
+prédit le temps à moins de 1\,\% près (20\,360\,µs prévus, 20\,519\,µs
+mesurés pour $M = 256$).
+\item En parts égales, 5 cœurs restent plus lents que l'ARM seul (speedup
+de 0,11 à 0,68) : avec des cœurs aussi inégaux, une répartition adaptée
+compte davantage que le nombre de cœurs.
+\end{itemize}
+
+\subsubsection{Cœurs RISC-V (MicroBlaze V)}
+
+L'alternative proposée par le sujet est un cœur RISC-V. Le
+MicroBlaze~V~\cite{ug1629} est le cœur RISC-V d'AMD ; il remplace le
+MicroBlaze dans le même design, et seul le compilateur change
+(\texttt{rv32i} sans option, \texttt{rv32imf} avec multiplieur et FPU). Le
+code C de la Q3 est identique. Trois versions ont été implémentées et
+mesurées (tableau~\ref{tab:q3versions}) :
+\begin{itemize}
+\item \texttt{mbv\_base}, sans option, est 2 fois plus rapide que
+\texttt{mc\_111\_125\_125} à la même fréquence (7\,120 contre 14\,400 cycles
+par point), pour 1\,250 LUT de plus. Deux causes sont possibles : le
+\emph{barrel shifter}, toujours présent en RV32I, et une autre bibliothèque
+d'émulation flottante dans la chaîne RISC-V. Nous ne les avons pas
+séparées.
+\item Avec FPU, le MicroBlaze~V fait le même nombre de cycles par point que
+\texttt{v4\_fpu} (environ 610 contre 603), mais occupe 2,2 fois plus de LUT
+(11\,218 contre 5\,158). À 125\,MHz, il ne respecte pas la contrainte de
+temps (WNS de $-0{,}73$\,ns) ; il a fonctionné sur la carte (4,99\,µs par
+point, sans erreur), mais hors spécification, et n'est pas retenu. Il
+respecte la contrainte à 111\,MHz (\texttt{mbv\_fpu\_111}), où il est 14\,\%
+plus lent que \texttt{v4\_fpu}.
+\end{itemize}
+Les deux versions RISC-V sont dominées par \texttt{v4\_fpu} (moins de LUT,
+moins de temps et moins d'énergie). Pour cette application, le MicroBlaze
+classique avec FPU reste le meilleur cœur logiciel.
+
+\subsection{Q3.5 -- Accélérateur matériel HLS}
+\label{sec:q3hls}
+
+\paragraph{Conception}
+Comme le demande le sujet, la fonction F a aussi été réalisée en accélérateur
+matériel avec Vitis HLS~\cite{ug1399}.
+Le code C++ reprend exactement le calcul de l'ARM (mêmes opérations, dans le
+même ordre). Le corps de boucle est mis en pipeline et l'accélérateur
+dispose de trois interfaces : un port \texttt{s\_axilite} pour le contrôle
+(démarrage, fin, adresses, $N$, $R$ et $\mathbf{t}$, résultat du minimum) et
+deux ports \texttt{m\_axi} qui lisent les points et écrivent les résultats
+directement dans la DDR, par rafales, à travers le port HP0 du Zynq. La
+synthèse HLS donne un intervalle d'initiation de 3 cycles (un point tous les
+3 cycles, limité par les trois lectures de 32 bits par point) et une
+profondeur de pipeline de 43 cycles, à 111\,MHz. Le design Vivado associe
+l'ARM, avec la même configuration que la Q2, et l'accélérateur, sans les
+MicroBlaze ; il respecte la contrainte de temps (WNS de $+0{,}75$\,ns). Côté
+logiciel, l'ARM nettoie sa cache sur les points d'entrée (le port HP0 ne la
+voit pas), écrit les paramètres, lance l'accélérateur, attend la fin, puis
+invalide sa cache sur les résultats. Ces trois étapes sont comptées dans le
+temps mesuré.
+
+\begin{table}[!t]
+\caption{Q3 : accélérateur HLS et ARM seul (moyenne de 10 exécutions)}
+\label{tab:q3hls}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrr}
+\toprule
+ & \multicolumn{2}{c}{$N = 1200$} & \multicolumn{2}{c}{$N = 12\,000$} \\
+ & (µs) & speedup & (µs) & speedup \\
+\midrule
+ARM seul                         & 316 & 1,00 & 3\,323 & 1,00 \\
+Accél., cœur seul& 36  & 8,8  & 330    & 10,1 \\
+Accél., total (avec caches) & 110 & 2,87 & 1\,026 & 3,24 \\
+\midrule
+\multicolumn{5}{l}{Accélérateur : 3\,173 LUT, 5\,369 FF, 20 DSP} \\
+\multicolumn{5}{l}{Design complet : 5\,702 LUT, 8\,845 FF, 1,673\,W} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Résultats}
+Le tableau~\ref{tab:q3hls} donne les mesures sur la carte. Les résultats de
+l'accélérateur sont identiques bit à bit à ceux de l'ARM (aucun mot
+différent sur 3\,600 ou 36\,000 valeurs), avec le même point le plus proche
+(703\,mm). Le cœur de l'accélérateur traite un point en 30\,ns, soit environ
+3,3 cycles, conformément à l'intervalle de 3 cycles : il est 9 à 10 fois plus
+rapide que l'ARM. Pour $N = 12\,000$, la synthèse HLS prévoyait
+36\,057 cycles, soit 325\,µs ; la mesure donne 330\,µs.
+
+Mais le temps total vaut 3 fois celui du cœur : sur les 110\,µs, environ
+74\,µs servent à la maintenance de la cache de l'ARM et à l'écriture des
+registres. C'est la même leçon que pour les MicroBlaze, sous une autre
+forme : le calcul n'est plus le facteur limitant, le déplacement des données
+l'est. L'accélérateur reste nettement le meilleur point mesuré pour cette
+fonction : 2,9 fois plus rapide que l'ARM seul, alors que le meilleur
+fork-join l'égale à peine (comparaison en Q3.6). Le design complet occupe
+5\,702 LUT, dont 2\,165 pour l'interconnexion SmartConnect vers la DDR.
+
+\paragraph{Pistes}
+Deux améliorations sont identifiées. Relier l'accélérateur au port cohérent
+ACP du Zynq supprimerait la maintenance de la cache, qui représente deux
+tiers du temps total. Élargir les ports \texttt{m\_axi} à 128 bits
+permettrait de lire un point par cycle, ce qui diviserait par trois le temps
+du cœur.
+
+\begin{table}[!t]
+\caption{Q3 : comparaison des solutions (1200 points). Énergie : $P \times T$.
+Pour l'ARM seul, $P$ est celle du design \texttt{v4\_fpu} chargé.
+$^{*}$~Par rapport à l'ARM seul dans le programme des piétons (295\,µs).}
+\label{tab:q3comp}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{lrrrrr}
+\toprule
+Solution & $T$ (µs) & Speedup & LUT & $P$ (W) & $E$ (µJ) \\
+\midrule
+\multicolumn{6}{l}{\emph{Transformation seule}} \\
+ARM seul                          & 316    & 1,00 & --      & 1,637 & 517 \\
+3 cœurs \texttt{v4\_fpu}, parts égales & 3\,196 & 0,10 & 5\,158 & 1,637 & 5\,232 \\
+3 cœurs \texttt{v4\_fpu}, parts prop.  & 482    & 0,66 & 5\,158 & 1,637 & 789 \\
+3 cœurs \texttt{v4\_fpu}, optimisé     & 300    & 0,98$^{*}$ & 5\,158 & 1,637 & 491 \\
+5 cœurs, optimisé                      & 302    & 0,98$^{*}$ & 9\,973 & 1,725 & 521 \\
+3 cœurs RISC-V, parts prop.            & 461    & 0,69 & 11\,218 & 1,665 & 768 \\
+ARM + accélérateur HLS                 & 110    & 2,87 & 5\,702 & 1,673 & 184 \\
+\midrule
+\multicolumn{6}{l}{\emph{Calcul lourd : 256 piétons}} \\
+ARM seul                          & 30\,389 & 1,00 & --     & 1,637 & 49\,700 \\
+3 cœurs \texttt{v4\_fpu}, optimisé & 24\,375 & 1,25 & 5\,158 & 1,637 & 39\,900 \\
+5 cœurs, optimisé                 & 20\,519 & 1,48 & 9\,973 & 1,725 & 35\,400 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Q3.6 -- Comparaison des solutions}
+\label{sec:q36}
+
+Le tableau~\ref{tab:q3comp} rassemble les meilleures solutions mesurées,
+pour la transformation seule et pour le calcul lourd ($M = 256$ piétons).
+Chaque speedup est rapporté à l'ARM seul exécutant le même programme.
+
+
+Trois enseignements s'en dégagent. Pour la transformation seule, aucun
+fork-join ne bat l'ARM seul : la communication d'un point par le NoC coûte
+plus que son calcul, et le mieux qu'une bonne répartition puisse faire est de
+ne presque rien confier aux MicroBlaze. L'accélérateur HLS est la seule
+solution qui accélère vraiment ce traitement (2,9 fois), parce qu'il accède
+aux données par rafales et calcule un point tous les 3 cycles. Lorsque le
+calcul par point devient lourd, le fork-join devient rentable et le nombre de
+cœurs compte : 1,25 à 3 cœurs et 1,48 à 5 cœurs. Enfin, à nombre de cœurs
+égal, le MicroBlaze classique avec FPU reste préférable au MicroBlaze~V, qui
+demande deux fois plus de LUT pour une performance par cycle équivalente.
+
+\subsection{Q3.7 -- Évaluation énergétique}
+\label{sec:q37}
+
+\paragraph{Méthode}
+L'énergie d'une trame est estimée par $E = P \times t$, avec la puissance
+totale donnée par \texttt{report\_power} pour chaque implémentation et le
+temps mesuré sur la carte. La Zybo Z7-20 n'offre pas de point de mesure du
+courant du circuit, si bien que cette énergie est une estimation. La
+puissance est dominée par le système de traitement de l'ARM (1,405\,W sur
+1,673\,W dans le design HLS) et ne varie que de 1,59 à 1,73\,W d'une
+implémentation à l'autre : l'énergie suit donc surtout le temps d'exécution,
+comme pour le NoC de la Q1.
+
+\paragraph{Configurations des MicroBlaze}
+En parts égales, où les MicroBlaze calculent réellement, l'énergie d'une
+trame va de 93,4\,mJ (\texttt{base}) à 5,2\,mJ (\texttt{v4\_fpu} et
+\texttt{v6\_full}) : la FPU divise l'énergie autant que le temps
+(tableau~\ref{tab:q3versions}). Sans FPU, le MicroBlaze~V consomme deux
+fois moins que le MicroBlaze classique (38,6 contre 75,8\,mJ), parce qu'il
+est deux fois plus rapide ; avec FPU, il consomme un peu plus que
+\texttt{v4\_fpu} (5,73 contre 5,23\,mJ).
+
+\paragraph{Cinq cœurs}
+La puissance n'augmente que de 5\,\%, si bien que la version à 5 cœurs
+consomme moins d'énergie dès que son temps baisse de plus de 5\,\% :
+11\,\% d'énergie en moins pour $M = 256$ (35,4 contre 39,9\,mJ), mais 6\,\%
+de plus quand les MicroBlaze ne servent pas ($M \le 8$). Selon
+$\langle \max(P), \min(R), \min(E)\rangle$, les deux versions sont non
+dominées l'une par rapport à l'autre : la version à 5 cœurs gagne en temps
+et en énergie sur les calculs lourds, au prix de 93\,\% de LUT en plus. Le
+gain reste borné par la différence de vitesse entre cœurs : même avec une
+communication gratuite, quatre MicroBlaze n'apportent que 56\,\% de la
+capacité de calcul de l'ARM.
+
+
+\paragraph{Accélérateur HLS}
+Avec 184\,µJ par trame (1,673\,W $\times$ 110\,µs), l'accélérateur consomme
+2,7 à 2,8 fois moins que l'ARM seul et que la meilleure version MicroBlaze
+(517 et 491\,µJ, tableau~\ref{tab:q3comp}) : sa puissance est à peine plus
+élevée, mais il termine presque trois fois plus vite.
+
+\paragraph{Limites de l'estimation}
+\texttt{report\_power} utilise une activité par défaut, sans fichier
+d'activité : il donne la même puissance quand les MicroBlaze attendent et
+quand ils calculent. Il compte aussi tout le PS. Nous considérons donc comme
+égales deux versions qui diffèrent de moins de 5\,\%, comme \texttt{base}
+et \texttt{mc\_111\_125\_125} en parts proportionnelles.
+
+\subsection{Q3.8 -- Exploration automatisée $\langle P, R, E\rangle$}
+\label{sec:q38}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.52\textwidth]{fig_q3_pareto_egal.png}\hfill
+\includegraphics[width=0.44\textwidth]{fig_q3_pareto_3D.png}
+\caption{Q3 : fronts de Pareto du fork-join en parts égales (trame de 1200
+points). (a) LUT et énergie ; (b) front 3D LUT, temps et énergie (échelles
+logarithmiques). En bleu, les versions non dominées.}
+\label{fig:q3pareto}
+\label{fig:q3pareto3d}
+\end{figure*}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig_q3_pareto_prop.png}
+\caption{Q3 : LUT et énergie du fork-join en parts proportionnelles (µJ par
+trame). En bleu, les versions non dominées.}
+\label{fig:q3paretoprop}
+\end{figure}
+
+Le sujet demande une méthode d'exploration multiobjectif automatisée,
+conduisant à un front de Pareto 3D établi à partir de l'exécution. Pour
+l'objectif $\langle \max(P), \min(R), \min(E)\rangle$, l'évaluation des
+versions forme une chaîne automatique de bout en bout, en quatre étapes :
+\begin{enumerate}
+\item \textbf{Génération du matériel.} Des scripts Tcl créent chaque
+variante du multicœur (options, fréquences, MicroBlaze ou MicroBlaze~V,
+trois ou cinq cœurs), lancent synthèse et implémentation, puis exportent le
+\texttt{.xsa} et les rapports de ressources, de timing et de puissance.
+\item \textbf{Filtre de faisabilité.} Une version dont le WNS est négatif
+est écartée : c'est le cas de \texttt{mbv\_fpu} à 125\,MHz, remplacée par
+sa version à 111\,MHz, et de \texttt{v6\_full}.
+\item \textbf{Mesure sur carte.} \texttt{compilar\_todas.bat} compile les
+trois programmes pour chaque \texttt{.xsa} par Vitis en ligne de commande, et
+\texttt{carregar\_todas.bat} charge chaque version sur la Zybo, exécute
+toutes les expériences et enregistre la sortie UART.
+\item \textbf{Analyse.} Le script \texttt{figures\_q3.py} extrait les temps,
+calcule l'énergie, détermine les versions non dominées sur les trois
+critères (LUT, temps, énergie) et trace les fronts de Pareto
+(fig.~\ref{fig:q3pareto}).
+\end{enumerate}
+Ajouter une version revient à ajouter une ligne dans les scripts : la chaîne
+refait le reste sans intervention. L'accélérateur HLS (section~\ref{sec:q3hls}) est produit
+de la même façon, par un seul script qui fait la synthèse HLS, puis le design Vivado
+et enfin le bitstream. L'espace exploré reste petit (huit
+versions à trois cœurs, dont deux rejetées par le timing, une version à cinq
+cœurs et l'accélérateur HLS) ; il pourrait être élargi
+automatiquement, en faisant varier les fréquences ou les caches, au prix de
+plusieurs heures d'implémentation Vivado par série.
+
+\paragraph{Fronts de Pareto}
+Les figures~\ref{fig:q3pareto} et~\ref{fig:q3paretoprop} montrent les fronts de Pareto selon
+$\langle \max(P), \min(R), \min(E)\rangle$. En parts égales, où les
+MicroBlaze calculent vraiment, le front contient
+\texttt{mc\_111\_125\_125}, \texttt{v2\_mul} et \texttt{v4\_fpu}. La
+version \texttt{v4\_fpu} en est le coude : temps et énergie divisés par
+environ 15 par rapport à \texttt{mc\_111\_125\_125}, pour 31\,\% de LUT en
+plus. \texttt{v6\_full} serait aussi sur le front, mais elle gagne seulement
+2\,\% de temps pour 19\,\% de LUT en plus, et elle ne respecte pas le
+timing : elle est exclue (croix rouge). En parts proportionnelles, les MicroBlaze ne reçoivent
+que 2 à 59 points, et ce sont les versions les plus petites
+(\texttt{base} et \texttt{mc\_111\_125\_125}) qui gagnent : plus les
+MicroBlaze sont rapides, plus la répartition leur envoie de points, et plus
+la communication non modélisée pèse. Ces figures couvrent les versions à trois
+cœurs ; la version à cinq cœurs et l'accélérateur HLS, mesurés ensuite, sont
+comparés au tableau~\ref{tab:q3comp} : tous deux sont non dominés, la
+première pour les calculs lourds, le second pour la transformation seule.
+
+
+
+\paragraph{Outils d'IA}
+Comme le suggère le sujet, des assistants d'IA générative (Claude,
+d'Anthropic) ont été utilisés pour écrire les scripts d'automatisation
+(Tcl, Python, batch), le code C des trois cœurs et le modèle de répartition,
+et pour aider à analyser les résultats. Les designs Vivado de
+l'accélérateur HLS et de la version à cinq cœurs ont eux-mêmes été produits
+par des scripts Tcl générés avec ces outils, ce qui constitue une première
+réponse à la question optionnelle de génération de MPSoC par LLM. Toutes les valeurs de ce rapport
+proviennent des rapports Vivado et des mesures sur la carte, et chaque
+résultat parallèle est vérifié contre l'ARM seul.
+
+\subsection{Q3.9 -- Bilan de la Q3}
+
+Une fonction de perception lidar a été répartie selon un modèle fork-join
+entre l'ARM et deux, puis quatre MicroBlaze, avec des résultats identiques à
+ceux de l'ARM seul sur toutes les versions matérielles. Pour la
+transformation seule, le fork-join ne bat jamais l'ARM : la communication
+d'un point à travers le NoC (environ 1,6\,µs) coûte six fois son calcul sur
+l'ARM. Parmi les MicroBlaze, la FPU est l'option décisive (temps divisé par
+24) et \texttt{v4\_fpu} est le meilleur compromis ressources--temps--énergie ;
+le MicroBlaze~V n'apporte un gain que sans FPU. Le fork-join devient
+rentable quand le calcul par point dépasse le coût de sa communication, à
+condition que la répartition compte aussi la communication : il atteint 1,25 à trois
+cœurs et 1,48 à cinq cœurs pour 256 piétons, avec 11\,\% d'énergie en moins
+pour la version à cinq cœurs. L'accélérateur HLS, qui lit les données par
+rafales et traite un point tous les 3 cycles, est la meilleure solution pour
+la transformation : 2,9 fois plus rapide que l'ARM seul et environ 2,8 fois
+plus économe. Dans toutes les solutions, c'est le déplacement des données
+(communication par le NoC, puis maintenance de la cache) qui limite le gain ;
+transférer les données par rafales ou par un port cohérent (ACP) est la
+principale piste d'amélioration.

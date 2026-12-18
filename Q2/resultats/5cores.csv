@@ -1,0 +1,2 @@
+variante;LUT_total;FF_total;DSP_total;BRAM_total;LUT_mb0;FF_mb0;DSP_mb0;WNS_noc;WNS_mb02;WNS_mb13;Fmax_noc;Fmax_mb02;Fmax_mb13;timing_ok
+5cores_v4_fpu;9973;9530;8;42;1635;1375;2;0.622;0.600;0.542;119.4;135.1;134.1;1

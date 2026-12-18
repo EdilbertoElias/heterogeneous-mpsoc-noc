@@ -1,0 +1,17 @@
+
+=== Q3: nuvem de pontos em fork-join (1 ARM + 2 MicroBlaze) ===
+N=1200 pontos, N_CAL=600, REPS=10, timer=333333343 Hz
+T0 (gerar nuvem) = 3674 us, T1 (montar R,t) = 2 us
+
+CSV,exp,pts_ARM,pts_MB1,pts_MB2,fork_us,ARM_us,F_us,join_us,total_us,speedup,erro_um,dmin_mm
+CSV,SEQ,1200,0,0,0,316,0,0,316,1.0000,-1,703
+CSV,SO_ARM,600,0,0,3,158,158,0,162,-,-1,2053
+CSV,SO_MB1,0,600,0,465,0,85852,524,86842,-,-1,2053
+CSV,SO_MB2,0,0,600,466,0,85846,500,86812,-,-1,2053
+Tempo por ponto: ARM = 263 ns, MB1 = 143086 ns, MB2 = 143076 ns
+Velocidade relativa ao ARM: MB1 = 0.1842 pct, MB2 = 0.1842 pct (ARM 542 x mais rapido)
+CSV,FJ_IGUAL,400,400,400,620,105,57383,676,58680,0.0053,0,703
+CSV,FJ_PROP,1196,2,2,7,315,316,4,327,0.9663,0,703
+
+F7: obstaculo mais proximo a 703 mm do robo (ponto 756) -> REDUZIR VELOCIDADE
+Fim.

@@ -1,0 +1,9 @@
+variante,descricao,lut_total,ff_total,bram36,lut_crossbar,ff_crossbar,lut_mestres,lut_bram_ctrl,wns_ns,tns_ns,falhas,periodo_ns,fmax_mhz,potencia_total_w,potencia_dinamica_w,caminho_critico
+base,SAMD 3x3 padrao (opt_design desligado),1875,1785,6,1082,671,186,618,-0.934,-27.562,78,7.0,126.0,0.148,0.044,myipAxi4_2 awaddr[24] -> crossbar addr_arbiter_aw (7 niveis; 70% roteamento)
+v1_sasd,SASD 3x3 (1 transacao por vez no NOC),1122,1252,6,388,183,186,558,0.192,0.000,0,7.0,146.9,0.139,0.036,crossbar_sasd splitter_aw m_ready_d -> axi_bram_ctrl_2 bram_addr_int (7 niveis; 75% roteamento)
+v2_perf,SAMD base + estrategia Performance_Explore (opt_design desligado),1881,1785,6,1088,671,186,618,-0.567,-10.264,40,7.0,132.2,0.149,0.045,myipAxi4_2 araddr[25] -> crossbar addr_arbiter_ar (8 niveis; 70% roteamento)
+v3_acc1,SAMD com Read/Write Acceptance=1 nos 3 SI (padrao 2),1616,1707,6,825,593,186,617,-0.402,-10.437,56,7.0,135.1,0.146,0.043,crossbar wdata_router aw_fifo (SI2) -> axi_bram_ctrl_1 bram_addr_int (7 niveis; 75% roteamento)
+v4_acc1_iss1_perf,SAMD Acceptance=1 + Issuing=1 + Performance_Explore,1626,1700,6,834,586,188,617,-0.343,-7.706,41,7.0,136.2,0.142,0.039,myipAxi4_2 wvalid -> crossbar (canal W combinacional) -> axi_bram_ctrl_1 bram_addr_int (7 niveis; 79% roteamento)
+v5_regslice,V4 + axi_register_slice (fully registered) entre crossbar M0i e axi_bram_ctrl_i,1787,2606,6,827,586,188,617,-0.555,-6.728,16,7.0,132.4,0.166,0.062,myipAxi4_2 araddr[26] -> crossbar addr_arbiter_ar (7 niveis; 69% roteamento; skew -0.618 ns)
+v6a_base_bufg,base + BUFG no clock (CLOCK_BUFFER_TYPE),1869,1785,6,1075,671,186,618,0.275,0.000,0,7.0,148.7,0.134,0.030,myipAxi4_1 araddr[25] -> crossbar addr_arbiter_ar (7 niveis; 66% roteamento; skew -0.062 ns)
+v6b_v4_bufg,V4 (Acc=1 Iss=1 Performance_Explore) + BUFG no clock,1619,1700,6,826,586,188,617,0.509,0.000,0,7.0,154.1,0.127,0.024,myipAxi4_1 araddr[26] -> crossbar addr_arbiter_ar (8 niveis; 61% roteamento; skew -0.061 ns)

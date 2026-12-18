@@ -1,0 +1,4 @@
+mestre,entrada_xbar,destino,burst,init_us,done_us,duracao_us,ciclos_20ns,ciclos_extras,eficiencia_pct,banda_MBs
+0,S00,BRAM0 0xC0000000,16,2.03,66.35,64.32,3216,1168,63.7,127.4
+1,S02,BRAM2 0xC4000000,32,4.05,57.23,53.18,2659,611,77.0,154.0
+2,S01,BRAM1 0xC2000000,16,6.07,70.23,64.16,3208,1160,63.8,127.7

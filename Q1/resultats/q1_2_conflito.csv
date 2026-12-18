@@ -1,0 +1,4 @@
+cenario,mestre,burst,destino,init_us,done_us,duracao_us,ciclos_20ns,duracao_sem_conflito_us,fator_lentidao
+conflito_BRAM0,0,16,BRAM0 0xC0000000,2.03,143.29,141.26,7063,64.32,2.20
+conflito_BRAM0,1,32,BRAM0 0xC0000000,2.03,80.95,78.92,3946,53.18,1.48
+conflito_BRAM0,2,16,BRAM0 0xC0000000,2.03,143.69,141.66,7083,64.16,2.21

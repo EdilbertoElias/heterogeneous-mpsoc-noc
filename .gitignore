@@ -1,0 +1,13 @@
+*.elf
+*.bit
+*.xsa
+build/
+.Xil/
+*.jou
+*.log
+*.aux
+*.nav
+*.snm
+*.toc
+*.out
+__pycache__/

@@ -1,0 +1,291 @@
+% ----------------------------------------------------------------------
+% Q3 -- Programmation fork-join (inclus par slides_finale.tex).
+% Chiffres : mesures sur la Zybo Z7-20 du 14/12/2026 (Drive : Resultats/Q3_forkjoin).
+% ----------------------------------------------------------------------
+
+\begin{frame}{Q3.1 : application robotique et graphe fork-join}
+  \begin{columns}[c]
+    \begin{column}{0.50\textwidth}
+      \begin{itemize}
+        \small
+        \item Un lidar mesure des points dans \gros{son repère} ; le robot en a besoin dans \gros{le sien}
+        \item Pour chaque point : $\mathbf{p}_{\text{robot}} = R\,\mathbf{p}_{\text{lidar}} + \mathbf{t}$, puis le point le plus proche
+        \item Obstacle à moins de 1\,m $\Rightarrow$ le robot ralentit
+        \item \gros{1\,200 points}, environ 22 opérations en flottant par point
+        \item Les points sont \gros{indépendants} : on coupe le nuage en tranches, une par cœur
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \centering
+      \begin{tikzpicture}[>=stealth, node distance=3.5mm,
+        arm/.style={draw, rounded corners=2pt, fill=red!12, minimum height=5mm, font=\scriptsize},
+        par/.style={draw, rounded corners=2pt, fill=blue!12, minimum height=5mm, font=\scriptsize}]
+        \node[arm] (t0) {T0};
+        \node[arm, right=of t0] (t1) {T1};
+        \node[par, right=6mm of t1] (f2) {F2 (MB1)};
+        \node[par, above=2mm of f2] (f1) {F1 (ARM)};
+        \node[par, below=2mm of f2] (f3) {F3 (MB2)};
+        \node[arm, right=6mm of f2] (f6) {F6};
+        \node[arm, right=of f6] (f7) {F7};
+        \node[arm, right=of f7] (f8) {F8};
+        \draw[->] (t0) -- (t1);
+        \foreach \f in {f1,f2,f3} {\draw[->] (t1) -- (\f.west); \draw[->] (\f.east) -- (f6);}
+        \draw[->] (f6) -- (f7); \draw[->] (f7) -- (f8);
+      \end{tikzpicture}\\[3mm]
+      \scriptsize
+      \begin{tabular}{ll}
+        T0 & nuage de points (capteur) \\
+        T1 & calcul de $R$ et $\mathbf{t}$, une seule fois \\
+        fork & paramètres et tranches dans les BRAM, GO \\
+        F1--F3 & chaque cœur transforme sa tranche \\
+        F6 (join) & attend les DONE, relit, garde le minimum \\
+        F7 & décision : ralentir ou non (une comparaison) \\
+        F8 & résultats sur l'UART (non chronométré) \\
+      \end{tabular}\\[2mm]
+      $t_{01} = 3{,}7$\,ms (T0) ; $t_{16}$ = fork + F + join (mesuré)
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Q3.2 : mémoire partagée et vérification}
+  \begin{columns}[T]
+    \begin{column}{0.52\textwidth}
+      \gros{Échanges seulement par les BRAM du NoC}
+      \begin{itemize}
+        \small
+        \item BRAM0 (\texttt{0x4000\_0000}) : $R$, $\mathbf{t}$, nombre de points, \gros{GO}
+        \item BRAM1, BRAM2 : la tranche de chaque MicroBlaze (12 octets par point, \textbf{680 points au plus}), son minimum, \gros{DONE}
+        \item Le MicroBlaze remplace ses points par les points transformés
+        \item \texttt{dsb} avant le GO : les écritures arrivent avant le GO
+        \item Les MicroBlaze démarrent \gros{avant} l'ARM, sinon ils attendent sans fin
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.45\textwidth}
+      \begin{block}{Validation}
+        \small
+        \begin{itemize}
+          \item Chaque fork-join est comparé \textbf{point par point} à l'ARM seul
+          \item Écart : \gros{0\,µm} dans toutes les versions
+          \item Point le plus proche : 703\,mm $\Rightarrow$ ralentir
+          \item Temps : moyenne de 10 exécutions, \emph{timer} de l'ARM
+        \end{itemize}
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Q3.3 : temps d'un point sur chaque cœur seul}
+  \begin{columns}[c]
+    \begin{column}{0.58\textwidth}
+      \includegraphics[width=\linewidth]{q3_temps_par_point_MicroBlaze}
+    \end{column}
+    \begin{column}{0.40\textwidth}
+      \begin{itemize}
+        \small
+        \item L'ARM (667\,MHz) transforme un point en \gros{0,263\,µs}
+        \item Sans FPU, le MicroBlaze calcule les flottants en logiciel : \textbf{115\,µs} par point
+        \item \gros{FPU : temps divisé par 24} (4,8\,µs) ; le multiplieur seul : par 1,6
+        \item Même avec la FPU, l'ARM reste \gros{18 fois plus rapide}
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Q3.3 : fork-join sur trois cœurs}
+  \centering
+  \footnotesize
+  \begin{tabular}{lrrrrr}
+    \toprule
+    & & \multicolumn{2}{c}{FJ\_IGUAL (400/400/400)} & \multicolumn{2}{c}{FJ\_PROP (selon la vitesse)} \\
+    \cmidrule(lr){3-4}\cmidrule(lr){5-6}
+    Version & MB seul (µs/point) & temps (µs) & speedup & points/MB & speedup \\
+    \midrule
+    base (100\,MHz) & 143,1 & 58\,680 & 0,005 & 2 & 0,97 \\
+    multi-horloge & 115,2 & 47\,447 & 0,007 & 2 & 0,97 \\
+    v2\_mul & 73,4 & 30\,699 & 0,010 & 4 & 0,95 \\
+    \gros{v4\_fpu} & 4,82 & 3\,196 & 0,099 & 59 & 0,66 \\
+    \bottomrule
+  \end{tabular}\\[2mm]
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}
+        \small
+        \item \rouge{Aucune répartition ne bat l'ARM seul} (316\,µs), dans aucune version
+        \item FJ\_IGUAL : l'ARM attend le MicroBlaze le plus lent
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.50\textwidth}
+      \begin{block}{Pourquoi ?}
+        \small L'ARM envoie et relit chaque point par le NoC : \gros{1,6\,µs par point}, six fois plus que le calculer (0,26\,µs). Avec la FPU, FJ\_PROP donne plus de points aux MicroBlaze, donc il est \textbf{plus lent} (327 $\rightarrow$ 482\,µs).
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Q3.3 : pourquoi le fork-join ne gagne pas}
+  \begin{columns}[c]
+    \begin{column}{0.55\textwidth}
+      L'ARM garde $N - Kc$ points, chaque MicroBlaze en reçoit $c$ :
+      \[
+        T(c) = K c\, t_{\text{com}} + \max\bigl((N-Kc)\, t_{\text{ARM}},\; c\, t_{\text{MB}}\bigr)
+      \]
+      \begin{itemize}
+        \small
+        \item Un point donné à un MicroBlaze change le temps de \gros{$t_{\text{com}} - t_{\text{ARM}}$}
+        \item Partager est utile \gros{seulement si $t_{\text{ARM}} > t_{\text{com}}$}
+        \item Ici $t_{\text{com}} \approx 1,6$\,µs $>$ $t_{\text{ARM}} = 0,26$\,µs $\Rightarrow$ \rouge{$c = 0$}
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \begin{block}{Même sans coût de communication}
+        \small
+        \[
+          S_{\max} = 1 + K\,\frac{t_{\text{ARM}}}{t_{\text{MB}}}
+        \]
+        $= 1,11$ avec deux MicroBlaze FPU.\\[1mm]
+        Le MicroBlaze est trop lent pour aider beaucoup l'ARM sur ce calcul.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Q3.4 : plus de calcul par point, puis cinq cœurs}
+  \begin{columns}[c]
+    \begin{column}{0.55\textwidth}
+      \includegraphics[width=\linewidth]{fig_q3_speedup_5c}
+    \end{column}
+    \begin{column}{0.43\textwidth}
+      \begin{itemize}
+        \small
+        \item \gros{Test :} chaque point est aussi associé au piéton le plus proche parmi $M$ ; le calcul augmente, la communication non
+        \item Répartition donnée par le modèle (FJ\_OPT)
+        \item À partir de $M = 32$, le fork-join \gros{gagne} ; le modèle prévoit le temps à \textbf{moins de 1\,\%} près
+        \item \gros{5 cœurs} (ARM + 4 MicroBlaze FPU, crossbar $5\times5$) : speedup \textbf{1,48} à $M = 256$, 95\,\% du maximum
+        \item Prix : \textbf{+93\,\% de LUT}, +5\,\% de puissance
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Q3.4 : cœurs RISC-V (MicroBlaze V)}
+  \begin{columns}[T]
+    \begin{column}{0.50\textwidth}
+      \gros{Matériel}
+      \begin{itemize}
+        \small
+        \item Chaque MicroBlaze remplacé par un \gros{MicroBlaze V} (même nom, même mémoire, même NoC)
+        \item L'IP impose le \textbf{MDM V} et la \textbf{FPU seulement avec mul/div} (RV32IMF)
+        \item RV32IMF ne tient pas 125\,MHz (WNS $-0,73$\,ns) $\Rightarrow$ \textbf{111,1\,MHz}
+        \item Même code C, compilateur RISC-V
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \centering
+      \footnotesize
+      \begin{tabular}{lrrr}
+        \toprule
+        Version & µs/point & cycles & LUT \\
+        \midrule
+        MicroBlaze sans option & 115,2 & -- & 3\,948 \\
+        \gros{RV32I} & \gros{57,0} & -- & 5\,194 \\
+        \midrule
+        MicroBlaze FPU & 4,82 & $\approx$\,602 & 5\,158 \\
+        RV32IMF (111\,MHz) & 5,48 & $\approx$\,609 & \rouge{11\,218} \\
+        \bottomrule
+      \end{tabular}\\[2mm]
+      \begin{itemize}
+        \small
+        \item Sans FPU : RISC-V \gros{2 fois plus rapide} (causes possibles : \emph{barrel shifter}, autre émulation flottante ; non vérifié)
+        \item Avec FPU : mêmes cycles, mais \rouge{plus de 2 fois plus de LUT}
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Q3.5 : accélérateur matériel HLS}
+  \begin{columns}[T]
+    \begin{column}{0.52\textwidth}
+      \begin{itemize}
+        \small
+        \item L'équation de transformation écrite en C++ pour \gros{Vitis HLS}
+        \item L'accélérateur lit et écrit les points \gros{directement en DDR} (port HP0, rafales)
+        \item L'ARM le commande par AXI-Lite ; il vide son cache avant et l'invalide après
+        \item Résultat \gros{identique bit à bit} à celui de l'ARM
+        \item Sur 110\,µs, $\approx$\,74\,µs vont au cache et aux registres : le calcul ne limite plus, \gros{le transfert si}
+        \item Pistes : port cohérent ACP (plus de cache à vider), ports de 128 bits
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.45\textwidth}
+      \centering
+      \small
+      \begin{tabular}{lrr}
+        \toprule
+        & ARM seul & HLS \\
+        \midrule
+        Temps (1\,200 points) & 316\,µs & \gros{110\,µs} \\
+        Temps par point (calcul) & 263\,ns & \gros{30\,ns} \\
+        Énergie par trame & 0,52\,mJ & \gros{0,18\,mJ} \\
+        \bottomrule
+      \end{tabular}\\[2mm]
+      \begin{block}{Speedup 2,87 (3,24 avec 12\,000 points)}
+        \small Seule solution qui bat l'ARM sur ce calcul : l'ARM ne copie plus les points. 5\,702 LUT au total.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Q3.6 : comparaison des solutions}
+  \centering
+  \small
+  \begin{tabular}{lrrrr}
+    \toprule
+    Solution & $T$ (µs) & Speedup & LUT & $E$ (µJ) \\
+    \midrule
+    \multicolumn{5}{l}{\emph{Transformation seule}} \\
+    ARM seul & 316 & 1,00 & -- & 517 \\
+    3 cœurs \texttt{v4\_fpu}, optimisé & 300 & 0,98$^{*}$ & 5\,158 & 491 \\
+    5 cœurs, optimisé & 302 & 0,98$^{*}$ & 9\,973 & 521 \\
+    ARM + accélérateur HLS & \gros{110} & \gros{2,87} & 5\,702 & \gros{184} \\
+    \midrule
+    \multicolumn{5}{l}{\emph{Calcul lourd : 256 piétons}} \\
+    ARM seul & 30\,389 & 1,00 & -- & 49\,700 \\
+    3 cœurs \texttt{v4\_fpu}, optimisé & 24\,375 & 1,25 & 5\,158 & 39\,900 \\
+    5 cœurs, optimisé & \gros{20\,519} & \gros{1,48} & 9\,973 & \gros{35\,400} \\
+    \bottomrule
+  \end{tabular}\\[1mm]
+  {\scriptsize $^{*}$ par rapport à l'ARM seul dans le même programme (295\,µs)}\\[0mm]
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}
+        \footnotesize
+        \item Calcul simple : seul le \gros{HLS} accélère ; le fork-join ne fait qu'égaler l'ARM
+        \item Calcul lourd : le \gros{nombre de cœurs} compte
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}
+        \footnotesize
+        \item Boucle complète (avec la génération du nuage, 3,7\,ms) : F ne pèse que 8\,\% $\Rightarrow$ gain $\le 1{,}09$ (Amdahl)
+        \item $E = P \times T$ ; pour l'ARM seul, $P$ du design \texttt{v4\_fpu}
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Q3.7--Q3.8 : énergie et front de Pareto}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      \includegraphics[width=\linewidth]{fig_q3_pareto}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \begin{itemize}
+        \footnotesize
+        \item \gros{Énergie} : $E = P \times t$ ($P$ de \texttt{report\_power}, $t$ mesuré). La puissance change peu (1,59 à 1,73\,W, dont 1,4\,W pour le PS) : l'énergie suit le temps
+        \item \gros{Méthode} : scripts Tcl (versions, rapports R et P) $\rightarrow$ exclusion si timing non respecté $\rightarrow$ mesure sur carte $\rightarrow$ script Python (E, Pareto)
+        \item \gros{Front (FJ\_IGUAL)} : multi-horloge, v2\_mul, v4\_fpu ; 5 cœurs non dominée (front 3D en annexe)
+        \item v6\_full exclue (timing) ; les RISC-V sont dominées par v4\_fpu
+        \item \gros{Outils d'IA} (Claude) : scripts Tcl/Python et code C ; designs 5 cœurs et HLS générés par script (slide 24, optionnel)
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}

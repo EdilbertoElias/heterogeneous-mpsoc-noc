@@ -1,0 +1,166 @@
+% ----------------------------------------------------------------------
+% Q2 -- Multicoeur (inclus par slides.tex : \input{q2_slides}).
+% Chiffres : Vivado 2026.1, implementations des 07 et 08/12/2026.
+% ----------------------------------------------------------------------
+
+\begin{frame}{Q2 : architecture du multicœur}
+  \centering
+  \includegraphics[width=0.95\textwidth,height=0.5\textheight,keepaspectratio]{q2_block_design}
+  \begin{itemize}
+    \small
+    \item Le NoC $3\times 3$ de la Q1 est conservé ; les générateurs de trafic sont remplacés par
+          \gros{l'ARM Cortex-A9 (S00)} et \gros{deux MicroBlaze (S01, S02)}
+    \item Plus d'horloge externe : tout le FPGA est cadencé par \texttt{FCLK\_CLK0} (100\,MHz) du PS
+    \item Chaque MicroBlaze a sa \gros{mémoire locale de 32\,Ko} (programme, pile) ; il ne passe par le NoC que pour les BRAM partagées
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Q2.1 : connexion de l'ARM au NoC}
+  \begin{columns}[T]
+    \begin{column}{0.5\textwidth}
+      \gros{Protocole}
+      \begin{itemize}
+        \small
+        \item \texttt{M\_AXI\_GP0} est en \gros{AXI3}, le crossbar en AXI4 : connexion directe refusée (\texttt{BD 41-237})
+        \item \gros{AXI Protocol Converter} devant S00 ; même solution pour les MicroBlaze (AXI4-Lite) ; coût négligeable
+      \end{itemize}
+      \gros{Adresses}
+      \begin{itemize}
+        \small
+        \item L'ARM ne voit le FPGA que par des fenêtres fixes : GP0 = \texttt{0x4000\_0000}--\texttt{0x7FFF\_FFFF}
+        \item BRAM déplacées de \texttt{0xC...} vers \gros{\texttt{0x4000\_0000}, \texttt{0x4200\_0000}, \texttt{0x4400\_0000}} (8\,Ko)
+        \item Mêmes adresses pour les trois cœurs : \gros{mémoires partagées}
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \centering
+      \includegraphics[width=\textwidth,height=0.75\textheight,keepaspectratio]{q2_address_map}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Q2.2 : deux MicroBlaze sans option, validation sur carte}
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      \begin{itemize}
+        \small
+        \item MicroBlaze v11.0 \gros{sans option} (ni barrel shifter, multiplieur, diviseur, FPU, cache, MMU, BTC)
+        \item Un MDM à deux ports pour charger les programmes par JTAG
+        \item \gros{Synchronisation par les BRAM} (dernier mot, \texttt{base + 0x1FFC}) :
+          \begin{enumerate}
+            \footnotesize
+            \item l'ARM incrémente le tour \texttt{GO} dans la BRAM 0
+            \item chaque MicroBlaze écrit 256 mots (motif dépendant de \texttt{GO}) dans sa BRAM, puis \texttt{DONE = GO}
+            \item l'ARM attend les deux \texttt{DONE} et relit les trois BRAM
+          \end{enumerate}
+        \item Zybo Z7-20 : \gros{0 erreur} sur deux tours (\texttt{GO = 1}, \texttt{GO = 2})
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.43\textwidth}
+      \centering
+      \includegraphics[width=\textwidth,height=0.7\textheight,keepaspectratio]{q2_terminal}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Q2.3 : ressources, placement et fréquence (100\,MHz)}
+  \begin{columns}[T]
+    \begin{column}{0.5\textwidth}
+      \centering
+      \footnotesize
+      \begin{tabular}{lrr}
+        \toprule
+        Bloc & LUT & RAMB36 \\
+        \midrule
+        MicroBlaze (chacun) & $\approx$ 1\,050 & -- \\
+        Mémoires locales & -- & 16 \\
+        \gros{Crossbar (SAMD)} & \gros{1\,128} & -- \\
+        Contrôleurs de BRAM & 680 & 6 \\
+        MDM, reset, convertisseurs & 153 & -- \\
+        \midrule
+        Total & 4\,060 (7,6\,\%) & 22 \\
+        \bottomrule
+      \end{tabular}
+      \vspace{2mm}
+      \begin{itemize}
+        \small
+        \item Le crossbar coûte \gros{autant qu'un processeur}
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}
+        \small
+        \item WNS 1,110\,ns : \gros{$F_{\max} \approx 112$\,MHz}
+        \item Chemin critique : \texttt{M\_AXI\_GP0} (PS) $\rightarrow$ \gros{arbitre d'adresse} du crossbar
+        \item 7 niveaux de logique, \gros{68\,\% de routage} (comme en Q1.4)
+        \item C'est le \gros{NoC}, pas les cœurs, qui limite la fréquence
+        \item ARM à 667\,MHz dans le PS, indépendant du FPGA
+        \item Puissance : 1,59\,W, dont 1,40\,W pour le PS
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Q2.4 : système multi-horloge}
+  \begin{itemize}
+    \small
+    \item Trois domaines : \gros{NoC} sur \texttt{FCLK\_CLK0}, \gros{MicroBlaze 1} sur \texttt{FCLK\_CLK1}, \gros{MicroBlaze 2} sur \texttt{FCLK\_CLK2}
+    \item Un \gros{AXI Clock Converter} asynchrone entre chaque MicroBlaze et le crossbar ; crossbar en \gros{single thread}
+    \item Le PS ne fournit que des divisions entières de 1\,000\,MHz (125 ; 111,1 ; 100\,MHz\dots)
+  \end{itemize}
+  \vspace{1mm}
+  \centering
+  \footnotesize
+  \begin{tabular}{lccc}
+    \toprule
+    Configuration & Horloges (MHz) & WNS (ns) & $F_{\max}$ (MHz) \\
+     & NoC / MB1 / MB2 & NoC / MB1 / MB2 & NoC / MB1 / MB2 \\
+    \midrule
+    Base, une horloge & 100 & 1,110 & 112 \\
+    Multi-horloge & 100 / 100 / 100 & 1,366 / 2,032 / 1,774 & 116 / 126 / 122 \\
+    \gros{Final} & \gros{111,1 / 125 / 125} & 0,924 / 0,624 / 0,952 & 124 / 136 / 142 \\
+    \bottomrule
+  \end{tabular}
+  \vspace{1mm}
+  \begin{itemize}
+    \small
+    \item \gros{+25\,\% pour les cœurs}, +11\,\% pour le NoC ; aucun croisement d'horloge dangereux (\texttt{report\_cdc})
+    \item Crossbar : 1\,128 $\rightarrow$ 885 LUT ; total 4\,060 $\rightarrow$ 3\,948 LUT, +504 bascules ; \gros{validé sur carte} (0 erreur)
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Q2.4 : options du MicroBlaze (cœurs à 125\,MHz)}
+  \centering
+  \footnotesize
+  \begin{tabular}{lrrrcc}
+    \toprule
+    Variante & LUT (1 MB) & DSP & LUT total & WNS MB1 / MB2 (ns) & $F_{\max}$ MB1 / MB2 (MHz) \\
+    \midrule
+    Sans option & 1\,050 & 0 & 3\,948 & 0,624 / 0,952 & 136 / 142 \\
+    Barrel shifter & 1\,248 & 0 & 4\,346 & 0,828 / 0,924 & 139 / 141 \\
+    \gros{Multiplieur} & \gros{1\,054} & 3 & 3\,956 & 1,210 / 0,167 & 147 / 128 \\
+    Diviseur & 1\,172 & 0 & 4\,192 & 0,864 / 0,743 & 140 / 138 \\
+    FPU & 1\,658 & 2 & 5\,158 & 0,561 / 0,819 & 134 / 139 \\
+    BTC & 1\,253 & 0 & 4\,354 & \textcolor{red}{$-$0,425 / $-$0,617} & 119 / 116 \\
+    Toutes (sans cache) & 2\,142 & 5 & 6\,125 & \textcolor{red}{$-$0,418 / $-$0,293} & 119 / 121 \\
+    \bottomrule
+  \end{tabular}
+  \vspace{2mm}
+  \begin{itemize}
+    \small
+    \item \gros{Multiplieur} : presque gratuit en LUT (3 DSP48) ; \gros{FPU} : +58\,\% de LUT par cœur
+    \item \gros{BTC} : ne tient pas 125\,MHz (adresse de branchement prédite $\rightarrow$ mémoire locale, 52\,\% de logique) ; 111,1\,MHz au plus
+    \item Caches non retenues : tout le code est en mémoire locale (accès en un cycle)
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Q2 : bilan}
+  \begin{itemize}
+    \item \gros{Multicœur ARM + 2 MicroBlaze validé sur la Zybo Z7-20} : les trois cœurs partagent les BRAM du NoC
+    \item Adaptations : convertisseurs de protocole (AXI3 / AXI4-Lite $\rightarrow$ AXI4) et BRAM dans la fenêtre GP0
+    \item Le crossbar reste le bloc le plus gros et le plus lent (chemin critique, 68\,\% de routage)
+    \item \gros{Multi-horloge 111,1 / 125 / 125\,MHz} : +25\,\% pour les cœurs, 112 LUT de moins
+    \item Options : le multiplieur offre le meilleur rapport coût/bénéfice ; FPU seulement pour du calcul flottant ; BTC incompatible avec 125\,MHz
+    \item Ensuite, \gros{Q3} : programmation fork-join sur ce matériel
+  \end{itemize}
+\end{frame}

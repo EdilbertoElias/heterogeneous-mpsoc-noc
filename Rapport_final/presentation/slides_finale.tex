@@ -1,0 +1,442 @@
+% ======================================================================
+% ECE_5RO07_TA - Projet MPSoC 2026 : presentation finale (15/12/2026)
+% 20 min d'expose + 10 min de questions, 3 orateurs.
+% Mise en page calquee sur le modele du cours (ENSTAPARIS-ECE_5RO07_TA_-GROUPE-YY).
+% Compiler : pdflatex slides_courte.tex (x2) ou Overleaf (menu > Main document).
+% L'orateur de chaque transparent est indique en haut a droite (\orateur{...}).
+% ======================================================================
+\documentclass[aspectratio=169,10pt]{beamer}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{lmodern}
+\usepackage{icomma}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{positioning}
+
+\graphicspath{{figures/}{../figures/}}
+
+% --- style du modele du cours ------------------------------------------
+\definecolor{enstableu}{HTML}{3A4CF2}
+\definecolor{rougemodele}{HTML}{E8202A}
+\definecolor{titre}{HTML}{262626}
+\definecolor{gristexte}{HTML}{6B6B6B}
+
+\setbeamertemplate{navigation symbols}{}
+\setbeamercolor{structure}{fg=enstableu}
+\setbeamercolor{normal text}{fg=titre}
+\setbeamercolor{frametitle}{fg=titre,bg=white}
+\setbeamerfont{frametitle}{size=\Large}
+\setbeamercolor{block title}{fg=white,bg=enstableu}
+\setbeamercolor{block body}{fg=titre,bg=enstableu!6}
+\setbeamertemplate{itemize item}{\textcolor{rougemodele}{\textbullet}}
+\setbeamertemplate{itemize subitem}{\textcolor{gristexte}{--}}
+
+\gdef\quiparle{}
+\newcommand{\orateur}[1]{\gdef\quiparle{#1}}
+
+% logo ENSTA en haut a gauche de chaque page
+\setbeamertemplate{background}{%
+  \begin{tikzpicture}[remember picture,overlay]
+    \node[anchor=north west,inner sep=0pt] at ([xshift=0.25cm,yshift=-0.2cm]current page.north west)
+      {\includegraphics[height=0.95cm]{logo_ensta_ip}};
+  \end{tikzpicture}}
+
+\setbeamertemplate{frametitle}{%
+  \vskip0.45cm\leavevmode
+  \begin{tikzpicture}[remember picture,overlay]
+    \node[anchor=north east,inner sep=0pt,font=\scriptsize,text=gristexte]
+      at ([xshift=-0.3cm,yshift=-0.15cm]current page.north east) {\quiparle};
+  \end{tikzpicture}%
+  \hspace*{1.35cm}%
+  \begin{minipage}[t]{0.70\paperwidth}\raggedright\insertframetitle\end{minipage}}
+
+\setbeamertemplate{footline}{%
+  \leavevmode\hbox to\paperwidth{\hspace{0.6cm}\tiny\color{gristexte}15/12/2026\hfill
+  ENSTA PARIS/ECE\_5RO07\_TA -- Projet MPSOC 2026\hfill\insertframenumber\hspace{0.6cm}}\vspace{0.25cm}}
+
+\newcommand{\gros}[1]{\textcolor{enstableu}{\textbf{#1}}}
+\newcommand{\rouge}[1]{\textcolor{rougemodele}{#1}}
+
+\begin{document}
+
+\orateur{}
+\begin{frame}[plain]
+  \begin{columns}[c]
+    \begin{column}{0.36\textwidth}
+      \includegraphics[width=\linewidth]{drone}
+    \end{column}
+    \begin{column}{0.62\textwidth}
+      \centering
+      {\LARGE Projet ECE\_5RO07\_TA MPSOC}\\[0.45cm]
+      {\large MULTIPROCESSOR SYSTEM ON CHIP}\\[2pt]
+      MPSOC for AI and Robotics Applications\\[0.35cm]
+      {\color{enstableu}\textbf{Présentation finale -- NoC, multicœur et fork-join}}\\[0.45cm]
+      {\footnotesize
+      \begin{tabular}{c}
+        Luiza GONCALVES SOARES -- {\color{enstableu}luiza.goncalves@ensta.fr}\\[2pt]
+        João victor FERRO AMOROSINI -- {\color{enstableu}joao-victor.ferro@ensta-paris.fr}\\[2pt]
+        Edilberto ELIAS XAVIER JUNIOR -- {\color{enstableu}edilberto.elias@ensta.fr}
+      \end{tabular}}\\[0.4cm]
+      15/12/2026
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ===== Orateur 1 : contexte et Q1
+\orateur{Orateur : João victor}
+\begin{frame}{Objectif et démarche}
+  \centering
+  {\Large \rouge{Objectif :} concevoir un système embarqué multicœur hétérogène\\
+  pour applications robotiques UAV, UGV à base de NoC (\emph{Network-on-Chip})}\\[0.45cm]
+  {\large \rouge{Contraintes :} performance maximale, ressources FPGA et énergie minimales}\\[0.25cm]
+  {\Large $\langle$\,\rouge{Max}(P), \rouge{Min}(R), \rouge{Min}(E)\,$\rangle$}\\[0.5cm]
+  \begin{columns}[T]
+    \begin{column}{0.30\textwidth}
+      \begin{block}{Q1 -- NoC 3x3}
+        \footnotesize Caractériser l'interconnexion : simulation, implémentation, carte
+      \end{block}
+    \end{column}
+    \begin{column}{0.30\textwidth}
+      \begin{block}{Q2 -- Multicœur}
+        \footnotesize ARM Cortex-A9 + 2 MicroBlaze reliés au NoC
+      \end{block}
+    \end{column}
+    \begin{column}{0.30\textwidth}
+      \begin{block}{Q3 -- Fork-join}
+        \footnotesize Nuage lidar réparti sur les cœurs ; RISC-V, 5 cœurs, HLS
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Organisation du groupe}
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      \begin{itemize}
+        \item \textcolor{enstableu}{luiza.goncalves@ensta.fr} :\\ MPSoC IVVQ (Integration, Verification, Validation, Qualification)
+        \item \textcolor{enstableu}{joao-victor.ferro@ensta-paris.fr} :\\ NoC Architect, AI/LLM/Agentic AI
+        \item \textcolor{enstableu}{edilberto.elias@ensta.fr} :\\ MPSoC Architecture, Embedded software
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \begin{block}{Environnement}
+        \small
+        \begin{itemize}
+          \item Vivado \textbf{2026.1} (exemple migré depuis 2018.3), simulateur XSim
+          \item Zynq-7000 \textbf{XC7Z020}
+          \item Projet : ZedBoard ; test sur carte : \textbf{Zybo Z7-20}
+          \item Flot \textbf{automatisé par scripts Tcl} : simulation, implémentation, rapports
+        \end{itemize}
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Q1 : réseau sur puce (NoC) 3x3}
+  \centering
+  \includegraphics[width=0.80\textwidth]{fig_q11_block_design}\\[4pt]
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}
+        \small
+        \item \gros{3 maîtres} \texttt{myipAxi4} : générateurs de trafic, écrivent \textbf{4\,Ko} par rafales, relisent et comparent $\rightarrow$ \texttt{txn\_done}, \texttt{error}
+        \item \gros{AXI Crossbar 3x3} (mode SAMD) $\rightarrow$ \gros{3 BRAM} de 8\,Ko
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \small
+      \begin{tabular}{llc}
+        \toprule
+        Maître & Mémoire & Rafale \\
+        \midrule
+        M0 & BRAM 0 (0xC000\_0000) & 16 mots \\
+        M1 & BRAM 2 (0xC400\_0000) & 32 mots \\
+        M2 & BRAM 1 (0xC200\_0000) & 16 mots \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Q1.1 : migration vers Vivado 2026.1 et simulation}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      \includegraphics[width=\linewidth]{fig_q11_validation}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \begin{itemize}
+        \small
+        \item Projet 2018.3 converti, IP mises à jour ; avertissements analysés, \gros{sans conséquence}
+        \item Banc de test d'origine : 50\,MHz, 100\,µs, maîtres lancés à 2, 4 et 6\,µs
+        \item Rafale de 16 mots en \textbf{16 cycles} ; premier mot en BRAM après $\approx$\,8 cycles
+        \item 3 \texttt{txn\_done} à 1, 3 \texttt{error} à 0 : \gros{NoC validé en simulation}
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Q1.2 : latence et bande passante (100\,MHz)}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      \includegraphics[width=\linewidth]{fig_q12_debits}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \begin{itemize}
+        \small
+        \item Banc automatique, 4 scénarios (décalé, simultané, contention à 2 et à 3)
+        \item \gros{Coût fixe de 9 à 10 cycles} par rafale : efficacité 63\,\% ($L=16$), 77\,\% ($L=32$)
+        \item 3 BRAM différentes : \textbf{751\,Mo/s} ; une seule BRAM : \textbf{347\,Mo/s} (port saturé)
+        \item Contention : blocage en tête de file, l'arbitre d'adresse est commun (SAMD)
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Q1.3 : performance, énergie et choix}
+  \begin{columns}[c]
+    \begin{column}{0.55\textwidth}
+      \includegraphics[width=\linewidth]{fig_q13_debits}
+    \end{column}
+    \begin{column}{0.43\textwidth}
+      \begin{itemize}
+        \small
+        \item \gros{SASD} sérialise tout : \textbf{299\,Mo/s} quel que soit le scénario ($-60\,\%$ en B)
+        \item Énergie d'un scénario B : \textbf{4,4\,µJ} (SAMD) contre \textbf{10,8\,µJ} (SASD) : plus lent $\Rightarrow$ plus d'énergie
+        \item \gros{Mono-thread} : mêmes débits que l'origine (les maîtres n'ont qu'une transaction en cours), moins de ressources
+      \end{itemize}
+      \begin{block}{Choix selon $\langle \max(P), \min(R), \min(E) \rangle$}
+        \small \textbf{SAMD mono-thread} : même P, $-19\,\%$ de LUT crossbar, E légèrement plus faible
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Q1.4 : chemin critique et améliorations}
+  \begin{columns}[c]
+    \begin{column}{0.56\textwidth}
+      \includegraphics[width=\linewidth]{fig_q14_melhorias}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \begin{itemize}
+        \small
+        \item Chemin critique : registre d'adresse du maître 1 $\rightarrow$ arbitre du crossbar ; 7 niveaux, \gros{68\,\% de routage}
+        \item M1, stratégie \emph{Performance\_Explore} : $+1{,}2\,\%$ de $F_{\max}$, dans le bruit
+        \item M2, \emph{register slices} : \textbf{155,1\,MHz} ($+5{,}9\,\%$), mais +2 cycles par rafale ($+8\,\%$ de latence)
+        \item À $F_{\max}$, M2 n'est pas plus rapide : utile seulement si la fréquence est imposée
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Q1.5 : test et validation sur la Zybo Z7-20}
+  \centering
+  \includegraphics[width=0.92\textwidth]{fig_q15_zybo}\\[4pt]
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}
+        \footnotesize
+        \item Même XC7Z020, autre boîtier (\texttt{clg400}) : projet \gros{reciblé}, nouvelles contraintes
+        \item BTN0/1/2 lancent M0/M1/M2 ; LD0--LD2 = \texttt{txn\_done} ; LD3, LD5, LD6 = \texttt{error}
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}
+        \footnotesize
+        \item \gros{NoC validé sur carte} : les 3 maîtres terminent, \textbf{aucune LED d'erreur}
+        \item Implémentation Zybo : WNS 0,209\,ns, $F_{\max}$ 147,3\,MHz (ZedBoard : 146,5), mêmes ressources à 1\,\% près
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ===== Orateur 2 : Q2
+\orateur{Orateur : Edilberto}
+\input{q2_slides}
+
+% ===== Orateur 3 : Q3
+\orateur{Orateur : Luiza}
+\input{q3_slides}
+
+\begin{frame}{Conclusion}
+  \begin{columns}[T]
+    \begin{column}{0.50\textwidth}
+      \textbf{Ce que nous retenons}
+      \begin{itemize}
+        \small
+        \item \gros{Q1} : le crossbar SAMD mono-thread est le meilleur choix ; le débit dépend du coût fixe par rafale
+        \item \gros{Q2} : l'interconnexion, pas les cœurs, limite la fréquence ; trois horloges donnent +25\,\% aux MicroBlaze
+        \item \gros{Q3} : le fork-join gagne seulement si le calcul par point est plus grand que la communication ($t_{\text{ARM}} > t_{\text{com}}$)
+        \item Le modèle $T(c)$ prévoit les mesures à moins de 1\,\% près
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.47\textwidth}
+      \textbf{Pour $\langle \max(P), \min(R), \min(E)\rangle$}
+      \begin{itemize}
+        \small
+        \item Calcul simple : \gros{ARM seul} ou \gros{accélérateur HLS} (speedup 2,87)
+        \item Calcul lourd : fork-join avec \gros{MicroBlaze FPU} ; 1,25 avec 3 cœurs, \gros{1,48 avec 5 cœurs}
+        \item RISC-V avec FPU : mêmes cycles, plus de 2 fois plus de LUT
+      \end{itemize}
+      \begin{block}{Étape suivante}
+        \small Des MicroBlaze qui lisent eux-mêmes leurs points (DMA), pour ne plus passer par l'ARM
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\orateur{}
+\begin{frame}{Questions}
+  \vfill
+  \centering
+  {\Large Merci de votre attention}\\[0.5cm]
+  {\color{gristexte} Transparents de réserve en annexe}
+  \vfill
+\end{frame}
+
+\orateur{Annexe}
+\begin{frame}{Annexe -- Q3 : toutes les versions (1\,200 points, ARM seul 316\,µs)}
+  \centering
+  \scriptsize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{lrrrrrrrr}
+    \toprule
+    & & & & & \multicolumn{3}{c}{FJ\_IGUAL} & FJ\_PROP \\
+    \cmidrule(lr){6-8}\cmidrule(lr){9-9}
+    Version & $f_{\text{MB}}$ (MHz) & LUT & $P$ (W) & MB seul (µs/pt) & $t$ (µs) & speedup & $E$ (mJ) & speedup \\
+    \midrule
+    base & 100 & 4\,060 & 1,591 & 143,1 & 58\,680 & 0,005 & 93,4 & 0,97 \\
+    multi-horloge & 125 & 3\,948 & 1,598 & 115,2 & 47\,447 & 0,007 & 75,8 & 0,97 \\
+    v2\_mul & 125 & 3\,956 & 1,615 & 73,4 & 30\,699 & 0,010 & 49,6 & 0,95 \\
+    v4\_fpu & 125 & 5\,158 & 1,637 & 4,82 & 3\,196 & 0,099 & 5,23 & 0,66 \\
+    v6\_full (timing non respecté) & 125 & 6\,125 & 1,654 & 4,79 & 3\,142 & 0,101 & 5,20 & 0,66 \\
+    mbv\_base (RV32I) & 125 & 5\,194 & 1,603 & 57,0 & 24\,055 & 0,013 & 38,6 & 0,95 \\
+    mbv\_fpu\_111 (RV32IMF) & 111,1 & 11\,218 & 1,665 & 5,48 & 3\,441 & 0,092 & 5,73 & 0,69 \\
+    5 cœurs (240 points par cœur) & 125 & 9\,973 & 1,725 & 4,85 & 2\,662 & 0,111 & 4,59 & -- \\
+    \bottomrule
+  \end{tabular}\\[3mm]
+  \footnotesize Énergie estimée : $E = P \times t$. \texttt{report\_power} n'a pas de fichier d'activité et compte tout le PS : un écart de moins de 5\,\% n'est pas significatif.
+\end{frame}
+
+\begin{frame}{Annexe -- Q3.8 : front de Pareto 3D}
+  \begin{columns}[c]
+    \begin{column}{0.58\textwidth}
+      \centering
+      \includegraphics[height=0.80\textheight,trim=0 0 0 70,clip]{fig_q3_pareto_3D}
+    \end{column}
+    \begin{column}{0.40\textwidth}
+      \begin{itemize}
+        \small
+        \item Axes : LUT, temps et énergie (log) ; fork-join en parts égales, 1\,200 points
+        \item \gros{Front} : multi-horloge, v2\_mul, v4\_fpu
+        \item v6\_full exclue : timing non respecté à 125\,MHz
+        \item 5 cœurs \gros{non dominée} : le moins d'énergie, mais presque deux fois plus de LUT
+        \item Les RISC-V sont dominées par v4\_fpu
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Annexe -- Q3 : expérience des piétons (temps en µs)}
+  \centering
+  \small
+  \begin{tabular}{rrrrrrr}
+    \toprule
+    $M$ & ARM seul & FJ\_OPT 3 cœurs & speedup & FJ\_OPT 5 cœurs & speedup & max. 5 cœurs \\
+    \midrule
+    0 & 295 & 302 & 0,98 & 302 & 0,98 & 1,20 \\
+    8 & 1\,239 & 1\,245 & 1,00 & 1\,245 & 1,00 & 1,39 \\
+    32 & 4\,113 & 3\,714 & 1,11 & 3\,400 & 1,21 & 1,51 \\
+    128 & 15\,382 & 12\,651 & 1,22 & 10\,771 & 1,43 & 1,55 \\
+    256 & 30\,377 & 24\,416 & 1,24 & 20\,519 & \gros{1,48} & 1,56 \\
+    \bottomrule
+  \end{tabular}\\[3mm]
+  \footnotesize Tout est mesuré sur le matériel à 5 cœurs (FPU, 111,1/125/125\,MHz) ; « 3 cœurs » = ARM + MB1 + MB2 sur ce matériel, d'où 1,24 au lieu de 1,25. 5 exécutions par mesure. Écart au résultat de l'ARM : 0\,µm partout.
+\end{frame}
+
+\begin{frame}{Annexe -- Q1.2 : durées et débits mesurés (100\,MHz)}
+  \centering
+  \small
+  \begin{tabular}{lrrrrrrr}
+    \toprule
+     & \multicolumn{2}{c}{M0 (rafales 16)} & \multicolumn{2}{c}{M1 (rafales 32)} & \multicolumn{2}{c}{M2 (rafales 16)} & Agrégé \\
+    Scénario & µs & Mo/s & µs & Mo/s & µs & Mo/s & Mo/s \\
+    \midrule
+    A, décalé (BRAM 0/2/1) & 32,31 & 253,5 & 26,77 & 306,0 & 32,21 & 254,3 & 678,0 \\
+    B, simultané (BRAM 0/2/1) & 32,68 & 250,7 & 27,34 & 299,6 & 32,72 & 250,4 & 751,1 \\
+    C, 2 maîtres / BRAM 0 & 48,55 & 168,7 & 32,75 & 250,1 & 48,75 & 168,0 & 504,1 \\
+    D, 3 maîtres / BRAM 0 & 70,64 & 116,0 & 39,47 & 207,6 & 70,84 & 115,6 & 346,9 \\
+    \bottomrule
+  \end{tabular}\\[10pt]
+  \begin{itemize}
+    \small
+    \item Débit théorique d'un port : 400\,Mo/s (32 bits à 100\,MHz)
+    \item En D, M1 obtient 2$\times$ plus de débit : l'arbitrage tourne \textbf{par transaction}, et ses rafales sont 2$\times$ plus longues
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Annexe -- Q1.4 : schéma du chemin critique}
+  \centering
+  \includegraphics[width=\textwidth]{fig_q14_schematic}\\[8pt]
+  \begin{itemize}
+    \small
+    \item \texttt{axi\_araddr\_reg[26]} (FDRE) $\rightarrow$ 2 \texttt{CARRY4} (additionneur \texttt{M\_AXI\_ARADDR} du maître) $\rightarrow$ LUT6 du transacteur, de l'arbitre de réponse et de l'arbitre d'adresse $\rightarrow$ \texttt{last\_rr\_hot\_reg[2]/CE}
+    \item 6,519\,ns = 2,101\,ns de logique + 4,418\,ns de routage
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Annexe -- Q1.5 : brochage et comparaison ZedBoard/Zybo}
+  \begin{columns}[T]
+    \begin{column}{0.47\textwidth}
+      \footnotesize\setlength{\tabcolsep}{3pt}
+      \begin{tabular}{lll}
+        \toprule
+        Signal & Élément & Broche \\
+        \midrule
+        horloge 125\,MHz & -- & K17 \\
+        reset (actif à 0) & SW0 & G15 \\
+        \texttt{init} M0/M1/M2 & BTN0/1/2 & K18/P16/K19 \\
+        \texttt{txn\_done} & LD0/1/2 & M14/M15/G14 \\
+        \texttt{error} & LD3, LD5, LD6 & D18/Y11/V16 \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{0.50\textwidth}
+      \footnotesize\setlength{\tabcolsep}{4pt}
+      \begin{tabular}{lrr}
+        \toprule
+         & ZedBoard & Zybo Z7-20 \\
+        \midrule
+        LUT / FF & 1594 / 1543 & 1579 / 1543 \\
+        WNS / WHS (ns) & 0,175 / 0,043 & 0,209 / 0,047 \\
+        $F_{\max}$ (MHz) & 146,5 & 147,3 \\
+        Puissance (W) & 0,136 & 0,137 \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+  \end{columns}
+  \vspace{10pt}
+  \begin{itemize}
+    \small
+    \item Même chemin critique (registre d'adresse du maître 1 $\rightarrow$ arbitre du crossbar) : les conclusions Q1.3/Q1.4 restent valables
+    \item Suite : \textbf{ILA} sur les canaux AXI pour mesurer la latence sur carte
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Annexe -- Difficultés rencontrées}
+  \begin{itemize}
+    \item Migration 2018.3 $\rightarrow$ 2026.1 : nouvelle arborescence (\texttt{.srcs}/\texttt{.gen}), mise à jour des IP, fichiers de carte ZedBoard absents
+    \item Antivirus bloquant le simulateur XSim : exclusion du dossier du projet
+    \item Plantage de Vivado pendant la génération d'IP : script de la Q1.4 rendu \textbf{reprenable} (état sauvegardé, réparation automatique du Block Design)
+    \item Option \emph{R register} du crossbar sans effet sur le circuit en mode SASD
+    \item Carte disponible = Zybo Z7-20 et non ZedBoard : reciblage du projet (\texttt{clg400})
+  \end{itemize}
+\end{frame}
+
+% ======================================================================
+
+\end{document}

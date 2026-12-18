@@ -1,0 +1,26 @@
+mestre,burst,fase,evento,t_ns,ciclos_desde_pedido,responsavel
+0,16,escrita,awvalid sobe (pedido),2090,0,mestre
+0,16,escrita,awvalid.awready (endereco aceito),2150,3,crossbar
+0,16,escrita,1o dado wvalid.wready,2170,4,transferencia
+0,16,escrita,wlast (16o dado),2470,19,transferencia
+0,16,escrita,bvalid sobe,2510,21,bram_ctrl+crossbar
+0,16,escrita,bvalid.bready (resposta aceita),2550,23,mestre (bready 1 ciclo atrasado)
+0,16,escrita,awvalid da 2a rajada,2590,25,mestre
+0,16,leitura,arvalid sobe (pedido),32890,0,mestre
+0,16,leitura,arvalid.arready (endereco aceito),32950,3,crossbar
+0,16,leitura,rvalid sobe (1o dado pronto),33050,8,bram_ctrl+crossbar
+0,16,leitura,rready sobe,33070,9,mestre (rready 1 ciclo atrasado)
+0,16,leitura,1o dado rvalid.rready,33090,10,transferencia
+0,16,leitura,rlast (16o dado),33390,25,transferencia
+0,16,leitura,arvalid da 2a rajada,33430,27,mestre
+0,16,escrita,media por rajada (2090-32890 ns / 64),,24.1,1540 ciclos / 64 rajadas
+0,16,leitura,media por rajada (32890-66350 ns / 64),,26.1,1673 ciclos / 64 rajadas
+0,16,leitura_crossbar,s_axi_arvalid[0] (pedido entra no crossbar),34470,0,mestre
+0,16,leitura_crossbar,m_axi_arvalid[0] (pedido sai para BRAM0),34510,2,crossbar ida
+0,16,leitura_crossbar,m_axi_arvalid.m_axi_arready[0] (BRAM aceita),34550,4,bram_ctrl
+0,16,leitura_crossbar,m_axi_rvalid[0] (BRAM entrega 1o dado),34590,6,bram_ctrl leitura
+0,16,leitura_crossbar,s_axi_rvalid[0] (dado chega ao mestre),34610,7,crossbar volta
+1,32,leitura_crossbar,s_axi_arvalid[2] (pedido entra no crossbar),32310,0,mestre
+1,32,leitura_crossbar,m_axi_arvalid[2] (pedido sai para BRAM2),32350,2,crossbar ida
+1,32,leitura_crossbar,m_axi_arvalid.m_axi_arready[2] (BRAM aceita),32390,4,bram_ctrl
+1,32,leitura_crossbar,s_axi_rvalid[2] (dado chega ao mestre),32450,7,bram_ctrl+crossbar volta

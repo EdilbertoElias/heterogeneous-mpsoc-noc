@@ -1,0 +1,4 @@
+variante;LUT_total;FF_total;DSP_total;BRAM_total;LUT_mb0;FF_mb0;DSP_mb0;WNS_noc;WNS_mb0;WNS_mb1;Fmax_noc;Fmax_mb0;Fmax_mb1;timing_ok
+mbv_base;5194;5182;0;22;1632;1323;0;0.919;0.309;0.564;123.7;130.0;134.5;1
+mbv_fpu;11485;7850;12;22;4795;2660;6;0.905;-0.731;-0.557;123.5;114.5;116.9;0
+mbv_fpu_111;11218;7824;12;22;4653;2646;6;0.676;0.033;0.032;120.1;111.5;111.5;1
